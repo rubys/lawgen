@@ -156,9 +156,19 @@ def s_search_without_rooms(base, db):
     bo.req("GET", "/")
 
 
+def s_push_garbage_keys(base, db):
+    """A push subscription whose keys are not base64 is stored; its test notification then answers 500."""
+    ada = Browser(base, "203.0.113.1")
+    ada.req("POST", "/first_run", {"user[name]": "Ada Admin", "user[email_address]": "ada@example.com", "user[password]": PW})
+    ada.req("POST", "/users/me/push_subscriptions", {"push_subscription[endpoint]": "https://fcm.googleapis.com/fcm/send/x1",
+                                                      "push_subscription[p256dh_key]": "not-a-key", "push_subscription[auth_key]": "not-a-key"})
+    sid = q(db, "select id from push_subscriptions")[0][0]
+    ada.req("POST", f"/users/me/push_subscriptions/{sid}/test_notifications")
+
+
 SCENARIOS = {f.__name__[2:]: f for f in [s_destroy_subclass, s_direct_show, s_unban_deactivated, s_ban_deactivated,
                                         s_closed_grants_deactivated, s_direct_involvement, s_unban_misses_open_rooms,
-                                        s_search_without_rooms]}
+                                        s_search_without_rooms, s_push_garbage_keys]}
 
 
 def main():

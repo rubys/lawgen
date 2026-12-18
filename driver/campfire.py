@@ -764,7 +764,7 @@ class Campfire:
         self.run("cachecmp", [Call("GET", k, p, query=q, actor=s, tag="cache_main"), Call("GET", k, p, query=q, actor=s, server="fresh", tag="cache_fresh")])
 
     # ------------------------------------------------ presence (Action Cable)
-    def presence(self, s=None):
+    def presence(self, s=None, rid=None):
         """k tabs of one user open the room at once (PresenceChannel), then close."""
         st_ = self.state()
         s = s or self.any_slot()
@@ -773,7 +773,7 @@ class Campfire:
         rooms = [m["room_id"] for m in st_["memberships"] if m["user_id"] == s.uid and m["connected_at"] is None]
         if not rooms:
             return
-        rid = self.rnd.choice(rooms)
+        rid = rid if rid in rooms else self.rnd.choice(rooms)
         k = self.rnd.choice([2, 3, 4, 4])
         ident = json.dumps({"channel": "PresenceChannel", "room_id": rid})
         socks = []
@@ -828,6 +828,68 @@ class Campfire:
             if x <= 0:
                 f()
                 return
+
+    def tour(self):
+        """One deterministic pass over the actions the hand-written laws need,
+        so a short budget still fires them (the random phase follows)."""
+        st_ = self.state()
+        adm = self.admin_slot(st_)
+        while self.active_humans(self.state()) < 6 and len(self.users) < MAX_USERS:
+            self.join(len(self.users) + 1, tag="tour_join")
+        self.relogin_all()
+        st_ = self.state()
+        adm = self.admin_slot(st_)
+        others = [x for x in self.slots() if adm is None or x.uid != adm.uid]
+        if adm is None or len(others) < 2:
+            return
+        a, b = others[0], next((x for x in others if x.uid != others[0].uid), others[1])
+        shared = [r for r in self.member_rooms(st_, a.uid) if r in self.member_rooms(st_, b.uid)
+                  and any(x["id"] == r and x["type"] != "Rooms::Direct" for x in st_["rooms"])]
+        if shared:
+            r = shared[0]
+            # b reads the room (presence marks it read), sets it invisible,
+            # then someone else posts there
+            self.presence(b, rid=r)
+            self.run("single", Call("PATCH", "PATCH /rooms/:room_id/involvement", {"room_id": r}, attrs=[("involvement", "invisible")], actor=b, tag="tour_invisible"))
+            self.post_message(a, room=r)
+            self.post_message(a, room=r)
+            self.run("single", Call("PATCH", "PATCH /rooms/:room_id/involvement", {"room_id": r}, attrs=[("involvement", "everything")], actor=b, tag="tour_invisible"))
+            # two users read the same pages back to back, twice
+            for _ in range(2):
+                for x in (a, b):
+                    self.view_room(x, rid=r, tag="tour_cross_read")
+                for x in (a, b):
+                    self.messages_index(x, rid=r, tag="tour_cross_read")
+                for x in (a, b):
+                    self.sidebar(x, tag="tour_cross_read")
+            for x in (a, b):
+                self.search(x, q="ship", tag="tour_cross_read")
+        # room creation while restricted
+        self.run("single", Call("PATCH", "PATCH /account", {}, attrs=[("account[settings][restrict_room_creation_to_administrators]", "true")], actor=adm, tag="tour_restrict"))
+        for route, extra in (("POST /rooms/opens", []), ("POST /rooms/closeds", [("user_ids[]", str(b.uid))])):
+            self.run("single", Call("POST", route, {}, attrs=[("room[name]", f"rn{self.next_mark()}")] + extra, actor=a, tag="tour_restrict"))
+        self.run("single", Call("PATCH", "PATCH /account", {}, attrs=[("account[settings][restrict_room_creation_to_administrators]", "false")], actor=adm, tag="tour_restrict"))
+        # a ban, a write from the banned address, the ban lifted
+        st_ = self.state()
+        victim = next((x for x in others[::-1] if x.uid not in (a.uid, b.uid)), None)
+        if victim:
+            self.run("single", Call("POST", "POST /users/:user_id/ban", {"user_id": victim.uid}, actor=adm, tag="tour_ban"))
+            self.banned_ip_write(a)
+            self.banned_ip_write(b)
+            self.run("single", Call("DELETE", "DELETE /users/:user_id/ban", {"user_id": victim.uid}, actor=adm, tag="tour_ban"))
+            self.relogin_all()
+        # password resets: one used once then again, one used twice at once
+        self.password_reset()
+        self.password_reset(reuse=True)
+        self.password_reset(concurrent=True)
+        self.password_reset(concurrent=True)
+        # races and presence
+        self.race_direct()
+        self.race_direct()
+        self.presence(a)
+        self.presence(b)
+        self.revocation()
+        self.cache_compare()
 
     def banned_ip_write(self, s):
         """A write sent from an address that a ban covers (X-Forwarded-For)."""
@@ -886,6 +948,9 @@ def main():
     if os.environ.get("LAWGEN_SWEEP", "1") == "1":
         CF.sweep()
     phases["sweep_steps"] = w.step_no - phases["setup_steps"]
+    if os.environ.get("LAWGEN_TOUR", "1") == "1":
+        CF.tour()
+    phases["tour_steps"] = w.step_no - phases["sweep_steps"] - phases["setup_steps"]
     run_state_machine_as_test(Machine, settings=settings(
         max_examples=int(os.environ.get("LAWGEN_EXAMPLES", "10")),
         stateful_step_count=int(os.environ.get("LAWGEN_STEPS_PER_EXAMPLE", "50")),

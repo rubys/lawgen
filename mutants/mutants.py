@@ -134,6 +134,10 @@ MUTANTS = [
      "    protect_from_forgery using: :header_only, with: :exception, unless: -> { authenticated_by.bot_key? }\n",
      "",
      "forgery protection removed", "csrf"),
+    ("csrf-skipped-messages", "app/controllers/messages_controller.rb",
+     "  include ActiveStorage::SetCurrent, RoomScoped\n",
+     "  include ActiveStorage::SetCurrent, RoomScoped\n  skip_forgery_protection\n",
+     "MessagesController skips forgery protection (Campfire's own and Rails' default)", "csrf"),
     ("index-not-removed", "app/models/message/searchable.rb",
      '      execute_sql_with_binds "delete from message_search_index where rowid = ?", id',
      "      nil",
@@ -176,7 +180,40 @@ def failed_tests(log):
     return sorted(out)
 
 
+def tenv_():
+    tenv = dict(os.environ)
+    tenv["PATH"] = RUBY_BIN + ":" + tenv["PATH"]
+    tenv["BUNDLE_PATH"] = os.path.join(WORK, "bundle")
+    for k in [k for k in tenv if k.startswith("RAILS_") or k in ("SECRET_KEY_BASE", "REDIS_URL")]:
+        del tenv[k]
+    return tenv
+
+
+def system_only(m):
+    """System tests run one worker at a time: with parallel workers about a
+    third of them fail at sign-in on the unmodified app (environmental)."""
+    mid = m[0]
+    d = os.path.join(WORK, "mutants", mid)
+    app = os.path.join(d, "app")
+    res = json.load(open(os.path.join(d, "result.json")))
+    tenv = tenv_()
+    tenv["PARALLEL_WORKERS"] = "1"
+    slog = os.path.join(d, "systests.log")
+    open(slog, "w").close()
+    rc, secs = sh("bin/rails test:system", app, slog, env=tenv, timeout=1800)
+    stxt = open(slog, errors="replace").read()
+    m_ = re.findall(r"(\d+) runs, (\d+) assertions, (\d+) failures, (\d+) errors", stxt)
+    res["systests"] = m_[-1] if m_ else None
+    res["systests_s"] = round(secs, 1)
+    res["systests_failed"] = sorted(set(re.findall(r"^([\w:]+Test#test_[^\[\n]+?) \[", stxt, re.M)))
+    json.dump(res, open(os.path.join(d, "result.json"), "w"), indent=1)
+    print(f"{mid}: system tests {res['systests']} {res['systests_s']} s", flush=True)
+    return res
+
+
 def run_one(m, args):
+    if args.system_only:
+        return system_only(m)
     mid, path, old, new, what, aim = m
     d = os.path.join(WORK, "mutants", mid)
     app = os.path.join(d, "app")
@@ -214,7 +251,7 @@ def run_one(m, args):
         txt = open(tlog, errors="replace").read()
         m_ = re.findall(r"(\d+) runs, (\d+) assertions, (\d+) failures, (\d+) errors", txt)
         res["tests"] = m_[-1] if m_ else None
-        res["tests_failed"] = sorted(set(re.findall(r"^(\w+Test#test_[^\s\[]+)", txt, re.M)))
+        res["tests_failed"] = sorted(set(re.findall(r"^([\w:]+Test#test_[^\[\n]+?) \[", txt, re.M)))
         if args.system_tests:
             slog = os.path.join(d, "systests.log")
             open(slog, "w").close()
@@ -223,7 +260,7 @@ def run_one(m, args):
             m_ = re.findall(r"(\d+) runs, (\d+) assertions, (\d+) failures, (\d+) errors", stxt)
             res["systests"] = m_[-1] if m_ else None
             res["systests_s"] = round(secs, 1)
-            res["systests_failed"] = sorted(set(re.findall(r"^(\w+Test#test_[^\s\[]+)", stxt, re.M)))
+            res["systests_failed"] = sorted(set(re.findall(r"^([\w:]+Test#test_[^\[\n]+?) \[", stxt, re.M)))
     json.dump(res, open(os.path.join(d, "result.json"), "w"), indent=1)
     print(f"{mid}: laws {res.get('violated')} | tests {res.get('tests')} | {res['law_s']} s", flush=True)
     return res
@@ -235,6 +272,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--no-tests", action="store_true")
     ap.add_argument("--system-tests", action="store_true")
+    ap.add_argument("--system-only", action="store_true",
+                    help="only test:system on an existing mutant copy; merged into its result.json")
     args = ap.parse_args()
     ms = MUTANTS
     if args.only:

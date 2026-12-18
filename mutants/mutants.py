@@ -29,6 +29,7 @@ RUBY_BIN = os.path.expanduser("~/.local/share/mise/installs/ruby/4.0.9/bin")
 
 # (id, file, old, new, what, aimed at)
 MUTANTS = [
+    ("baseline", None, None, None, "no change: the same budget and seed on unmodified Rails", "(reference)"),
     ("roomscoped-any-member", "app/controllers/concerns/room_scoped.rb",
      "membership = Current.user.memberships.find_by!(room_id: params[:room_id])",
      "membership = Membership.find_by!(room_id: params[:room_id])",
@@ -185,7 +186,8 @@ def run_one(m, args):
     subprocess.run(["rsync", "-a", "--delete", "--exclude", "storage/db", "--exclude", "tmp", "--exclude", "log",
                     SRC + "/", app + "/"], check=True)
     os.makedirs(os.path.join(app, "tmp/pids"), exist_ok=True)
-    apply(app, path, old, new)
+    if path:
+        apply(app, path, old, new)
     res = {"id": mid, "file": path, "what": what, "aimed_at": aim}
     env = dict(os.environ, LAWGEN_SEED=os.environ.get("LAWGEN_SEED", "1"))
     t = time.time()

@@ -145,6 +145,10 @@ def roomTouched (s : Step State) (r : Int) : Bool :=
   roomRow? s.pre r != roomRow? s.post r ||
   (s.pre.memberships.filter (vi ·.room_id == r)).map (·.user_id) != (s.post.memberships.filter (vi ·.room_id == r)).map (·.user_id)
 
+/-- Every message the step added to m's room is by m's creator. -/
+def soloPost (s : Step State) (m : MessagesRow) : Bool :=
+  (inserted s.pre.messages s.post.messages).all (fun x => x.room_id != m.room_id || x.creator_id == m.creator_id)
+
 def resetSuccess (p : Resp) : Bool :=
   p.status == 302 && !endsWith p.location "/session/password_resets/new"
 
@@ -242,11 +246,15 @@ def laws : List (Law State) := [
     hyp := fun ctx s => s.post.rooms.any (·.type == .text "Rooms::Open") && s.post.users.any (fun u => u.status == .int 0 && !neverBanned ctx s u),
     concl := fun ctx s => openCompleteFor (fun u => !neverBanned ctx s u) s.post,
     why := fun ctx s => openMissingFor (fun u => !neverBanned ctx s u) s.post },
+  -- Over-claim fixed: a room that *becomes* open is granted to everyone in an
+  -- after_save_commit (rooms/open.rb:6), a second transaction, so a reader
+  -- between the two sees an open room without all users. The law now covers
+  -- rooms that were already open before the request.
   { id := "open_rooms.complete.during",
     source := "as open_rooms.complete; user.rb:96 comment (one statement under the write lock, so no room is closed between reading and inserting)",
-    says := "every state a concurrent reader sees while a request runs has every never-banned active user in every open room",
-    hyp := fun _ s => !s.mids.isEmpty && s.mids.any (·.rooms.any (·.type == .text "Rooms::Open")),
-    concl := fun ctx s => s.mids.all (openCompleteFor (neverBanned ctx s)),
+    says := "every state a concurrent reader sees while a request runs has every never-banned active user in every room that was open before the request",
+    hyp := fun _ s => !s.mids.isEmpty && s.pre.rooms.any (·.type == .text "Rooms::Open"),
+    concl := fun ctx s => s.mids.all (fun m => openCompleteFor (neverBanned ctx s) { m with rooms := m.rooms.filter (fun r => isOpen s.pre (vi r.id)) }),
     why := fun ctx s => match s.mids.find? (!openCompleteFor (neverBanned ctx s) ·) with | some m => openMissingFor (neverBanned ctx s) m | none => "" },
   -- Direct rooms are unique
   { id := "direct.unique",
@@ -366,11 +374,16 @@ def laws : List (Law State) := [
     concl := fun _ s => !resetSuccess s.resp && s.pre.users == s.post.users,
     why := fun _ s => s!"{s.resp.status} {s.resp.location}; {diffSummary s.pre s.post}" },
   -- Unread state
+  -- Over-claim fixed: a bot with a failing webhook answers "Failed to respond"
+  -- in the same step (webhook.rb:24), and that reply rightly marks the human
+  -- poster unread. The law now covers rooms where the step added messages by
+  -- the poster only.
   { id := "unread.not_poster",
     source := "app/models/room.rb:77 unread_memberships (where.not(user: message.creator))",
-    says := "posting a message never marks the poster's own membership unread",
-    hyp := fun _ s => (inserted s.pre.messages s.post.messages).any (fun m => unreadNull s.pre (vi m.creator_id) (vi m.room_id) && (membership? s.pre (vi m.creator_id) (vi m.room_id)).isSome),
-    concl := fun _ s => (inserted s.pre.messages s.post.messages).all (fun m =>
+    says := "posting a message never marks the poster's own membership unread (when nobody else posted in that room in the same step)",
+    hyp := fun _ s => (inserted s.pre.messages s.post.messages).any (fun m => soloPost s m &&
+      unreadNull s.pre (vi m.creator_id) (vi m.room_id) && (membership? s.pre (vi m.creator_id) (vi m.room_id)).isSome),
+    concl := fun _ s => (inserted s.pre.messages s.post.messages).all (fun m => !soloPost s m ||
       !unreadNull s.pre (vi m.creator_id) (vi m.room_id) || unreadNull s.post (vi m.creator_id) (vi m.room_id)) },
   { id := "unread.invisible",
     source := "app/models/room.rb:77 unread_memberships (memberships.visible); membership.rb:16 scope :visible",

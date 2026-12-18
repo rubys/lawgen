@@ -118,8 +118,13 @@ class Campfire:
     def messages_in(self, st_, rid):
         return [m for m in st_["messages"] if m["room_id"] == rid]
 
+    def email_of(self, uid):
+        """The address stored now (a profile edit may have changed it)."""
+        row = next((u for u in self.state()["users"] if u["id"] == uid), None)
+        return (row or {}).get("email_address") or self.users[uid]["email"]
+
     def login(self, slot, password=None, tag="login"):
-        email = self.users[slot.uid]["email"]
+        email = self.email_of(slot.uid)
         slot.http.cookies.clear()
         slot.sid = 0
         slot.ip = self.ip()
@@ -586,7 +591,7 @@ class Campfire:
         if not cands:
             return
         u = self.rnd.choice(cands)
-        email_ = self.users[u["id"]]["email"]
+        email_ = u["email_address"]   # the stored address: a profile edit may have changed it
         now = time.time()
         times = [t for t in self.resets.get(email_, []) if now - t < 900]
         if reuse and self.used_tokens:
@@ -628,7 +633,7 @@ class Campfire:
     def learn_password(self, uid, candidates):
         for pw in candidates:
             s = Slot(uid, "probe", self.ip())
-            rec = self.run("single", Call("POST", "POST /session", {}, attrs=[("email_address", self.users[uid]["email"]), ("password", pw)], actor=s, tag="learn_password"))
+            rec = self.run("single", Call("POST", "POST /session", {}, attrs=[("email_address", self.email_of(uid)), ("password", pw)], actor=s, tag="learn_password"))
             if rec["resps"][0]["status"] == 302:
                 self.users[uid]["password"] = pw
                 # keep the probe as this user's browser in place of a signed-out one
@@ -685,7 +690,7 @@ class Campfire:
             vc = Call("POST", "POST /users/:user_id/push_subscriptions", {"user_id": "me"}, attrs=[("push_subscription[endpoint]", f"https://fcm.googleapis.com/fcm/send/lawgen-{self.next_mark()}"), ("push_subscription[p256dh_key]", "x"), ("push_subscription[auth_key]", "y")], actor=v, tag="race_victim")
         elif kind == "login":
             s2 = Slot(v.uid, "race", self.ip())
-            vc = Call("POST", "POST /session", {}, attrs=[("email_address", self.users[v.uid]["email"]), ("password", self.users[v.uid]["password"])], actor=s2, tag="race_victim")
+            vc = Call("POST", "POST /session", {}, attrs=[("email_address", self.email_of(v.uid)), ("password", self.users[v.uid]["password"])], actor=s2, tag="race_victim")
         elif kind == "direct":
             vc = Call("POST", "POST /rooms/directs", {}, attrs=[("user_ids[]", str(uid0(self)))], actor=v, tag="race_victim")
         else:

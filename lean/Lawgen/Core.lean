@@ -258,7 +258,10 @@ def railsDatetimeText (s : String) : Bool :=
   base.length == 19 &&
   (List.zip base shape).all (fun (c, p) => if p == 'd' then isD c else c == p) &&
   (let rest := cs.drop 19
-   rest.isEmpty || (rest.length == 7 && rest.head! == '.' && rest.tail!.all isD && rest.tail! != "000000".toList))
+   rest.isEmpty || (rest.length == 7 && rest.head! == '.' && rest.tail!.all isD && rest.tail! != "000000".toList)
+   -- insert_all/upsert_all let SQLite fill timestamps: STRFTIME('%Y-%m-%d %H:%M:%f', 'NOW'),
+   -- three fractional digits (over-claim found against Rails; see README)
+   || (rest.length == 4 && rest.head! == '.' && rest.tail!.all isD))
 
 /-! ## Step records -/
 
@@ -358,6 +361,8 @@ def Ctx.ever (c : Ctx) (name : String) (args : List Int) : Bool :=
 class AppState (S : Type) where
   ids : S → List (String × List Int)
   facts : S → List (String × List Int)
+  /-- facts established by a step itself (not by a state), e.g. a token used. -/
+  stepFacts : Step S → List (String × List Int) := fun _ => []
 
 /-! ## Laws -/
 
@@ -464,6 +469,7 @@ def updateCtx {S : Type} [AppState S] (c : Ctx) (s : Step S) : Ctx :=
     let mx := ids.foldl max cur
     (t, mx) :: acc.filter (·.1 != t)) c.maxIds
   let fs := states.foldl (fun acc st => (AppState.facts st).foldl (fun a f => a.insert f) acc) c.facts
+  let fs := (AppState.stepFacts s).foldl (fun a f => a.insert f) fs
   { maxIds := m, facts := fs }
 
 def runLaws {S : Type} [FromJson S] [AppState S] (laws : List (Law S)) (stepsPath : String)

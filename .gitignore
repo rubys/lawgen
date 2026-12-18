@@ -1,0 +1,4 @@
+.work/
+.venv/
+.lake/
+__pycache__/

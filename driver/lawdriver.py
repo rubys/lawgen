@@ -217,7 +217,8 @@ class Call:
     """One request: who sends it, where, and how."""
 
     def __init__(self, verb, route, params, *, query=None, attrs=None, raw=None, actor=None, site="same-origin",
-                 accept="text/html", server="main", bot=None, bot_header=False, tag="", extra_headers=None, ip=None):
+                 accept="text/html", server="main", bot=None, bot_header=False, tag="", extra_headers=None, ip=None,
+                 files=None):
         self.verb, self.route, self.params = verb, route, dict(params)
         self.query = dict(query or {})
         self.attrs = list(attrs or [])       # [(name, value)]
@@ -228,6 +229,7 @@ class Call:
         self.tag = tag
         self.extra_headers = extra_headers or {}
         self.ip = ip
+        self.files = files                    # {field: (filename, bytes, content type)} → multipart
 
     def path(self):
         pattern = self.route.split(" ", 1)[1]
@@ -343,6 +345,8 @@ class World:
         form = list(c.attrs)
         if c.verb not in ("POST",):
             form = [("_method", c.verb.lower())] + form
+        if c.files:
+            return sess.post(url, data=form, files=c.files, **kw)
         return sess.post(url, data=form, **kw)
 
     def run(self, kind, calls, sample=False, extra=None, wrote=None):
@@ -422,7 +426,7 @@ class World:
 # ---------------------------------------------------------------- Action Cable (presence)
 
 
-def cable_subscribe_many(base, cookies, identifier, k, timeout=6.0):
+def cable_subscribe_many(base, cookies, identifier, k, timeout=6.0, ip=None):
     """Open k Action Cable connections with the given cookies at once and
     subscribe each to `identifier`. Returns (sockets, confirmed, rejected)."""
     import websocket
@@ -434,8 +438,11 @@ def cable_subscribe_many(base, cookies, identifier, k, timeout=6.0):
 
     def one(i):
         try:
-            ws = websocket.create_connection(url, subprotocols=["actioncable-v1-json"], timeout=timeout,
-                                             header=[f"Origin: {origin}", f"User-Agent: {UA}"], cookie=cookie)
+            # origin= only: websocket-client adds its own Origin, and a second
+            # header makes Rails see "a, b" and refuse the handshake
+            ws = websocket.create_connection(url, subprotocols=["actioncable-v1-json"], timeout=timeout, origin=origin,
+                                             header=[f"User-Agent: {UA}"] + ([f"X-Forwarded-For: {ip}"] if ip else []),
+                                             cookie=cookie)
         except Exception:
             try:
                 barrier.wait(timeout)

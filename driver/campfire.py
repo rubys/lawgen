@@ -35,6 +35,9 @@ NAMES = ["Ada Admin", "Bo Brown", "Cy Chen", "Di Diaz", "Ed Eto", "Flo Fox", "Gu
 MAX_USERS = 11
 
 
+import base64 as _b64
+PNG_1X1 = _b64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+
 class Campfire:
     def __init__(self, world, routes, rng):
         self.w = world
@@ -140,7 +143,7 @@ class Campfire:
             self.login(s, tag="setup")
         # a bot
         adm = self.users[uid0(self)]["slots"][0]
-        self.run("single", Call("POST", "POST /account/bots", {}, attrs=[("user[name]", "Robo Bot")], actor=adm, tag="setup"))
+        self.run("single", Call("POST", "POST /account/bots", {}, attrs=[("user[name]", "Robo Bot"), ("user[webhook_url]", "http://127.0.0.1:9/hook")], actor=adm, tag="setup"))
         self.refresh_bot()
         st_ = self.state()
         ids = [u for u in self.users]
@@ -506,10 +509,27 @@ class Campfire:
             self.refresh_bot()
         else:
             if not self.bot:
-                self.run("single", Call("POST", "POST /account/bots", {}, attrs=[("user[name]", f"Bot {self.next_mark()}")], actor=s, tag="bot_create"))
+                hook = [("user[webhook_url]", "http://127.0.0.1:9/hook")] if self.rnd.random() < 0.5 else []
+                self.run("single", Call("POST", "POST /account/bots", {}, attrs=[("user[name]", f"Bot {self.next_mark()}")] + hook, actor=s, tag="bot_create"))
+            elif self.rnd.random() < 0.3:
+                hook = self.rnd.choice(["http://127.0.0.1:9/hook2", ""])
+                self.run("single", Call("PATCH", "PATCH /account/bots/:id", {"id": self.bot[0]}, attrs=[("user[name]", f"Bot {self.next_mark()}"), ("user[webhook_url]", hook)], actor=s, tag="bot_update"))
             elif self.rnd.random() < 0.3:
                 self.run("single", Call("DELETE", "DELETE /account/bots/:id", {"id": self.bot[0]}, actor=s, tag="bot_delete"))
             self.refresh_bot()
+
+    def custom_emoji(self, s):
+        """Add (valid, duplicate, too long, blank, odd characters) or remove a custom emoji."""
+        st_ = self.state()
+        mine = st_.get("custom_emojis", [])
+        if mine and self.rnd.random() < 0.3:
+            e = self.rnd.choice(mine)
+            self.run("single", Call("DELETE", "DELETE /account/custom_emojis/:id", {"id": e["id"]}, actor=s, tag="emoji_delete"))
+            return
+        name = self.rnd.choice([f"e{self.next_mark()}", f"e{self.next_mark()}", (mine[0]["name"].upper() if mine else "dup"),
+                                "x" * 15, " ", "bad name!", f":E{self.next_mark()}:"])
+        self.run("single", Call("POST", "POST /account/custom_emojis", {}, attrs=[("custom_emoji[name]", name)], actor=s, tag="emoji_create",
+                                files={"custom_emoji[image]": ("e.png", PNG_1X1, "image/png")}))
 
     def active_humans(self, st_):
         return sum(1 for u in st_["users"] if u["status"] == 0 and u["role"] != 2)
@@ -755,7 +775,7 @@ class Campfire:
 
         def open_():
             nonlocal socks
-            socks, conf, rej = L.cable_subscribe_many(self.w.base, s.http.cookies.get_dict(), ident, k)
+            socks, conf, rej = L.cable_subscribe_many(self.w.base, s.http.cookies.get_dict(), ident, k, ip=s.ip)
             return {"confirmed": conf, "rejected": rej}
         L.record_custom(self.w, "presence", open_, {"user": s.uid, "room": rid, "tabs": k})
         self.note("presence")
@@ -794,7 +814,7 @@ class Campfire:
             (2, lambda: self.password_reset(concurrent=self.rnd.random() < 0.5, reuse=self.rnd.random() < 0.15)),
             (2, self.race_direct), (2, self.race_deactivate), (3, self.revocation), (4, self.cache_compare),
             (1, lambda: self.join(len(self.users) + 1, code=None if self.rnd.random() < 0.7 else "wrong-code") if len(self.users) < MAX_USERS else None),
-            (2, lambda: self.banned_ip_write(s)), (3, lambda: self.presence(s)),
+            (2, lambda: self.banned_ip_write(s)), (3, lambda: self.presence(s)), (2, lambda: self.custom_emoji(s)),
         ]
         total = sum(w for w, _ in acts)
         x = self.rnd.random() * total

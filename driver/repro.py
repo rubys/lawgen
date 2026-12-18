@@ -140,8 +140,25 @@ def s_unban_misses_open_rooms(base, db):
           "member of", rid, ":", q(db, "select count(*) from memberships where room_id = ? and user_id = ?", rid, bo_id))
 
 
+def s_search_without_rooms(base, db):
+    """A user in no room (every shared room closed before they joined) opens the search page."""
+    ada = Browser(base, "203.0.113.1")
+    ada.req("POST", "/first_run", {"user[name]": "Ada Admin", "user[email_address]": "ada@example.com", "user[password]": PW})
+    rid = q(db, "select id from rooms where type = 'Rooms::Open'")[0][0]
+    ada.req("PATCH", f"/rooms/closeds/{rid}", {"room[name]": "now-closed"})
+    print("    rooms:", q(db, "select id, type from rooms"))
+    code = q(db, "select join_code from accounts")[0][0]
+    bo = Browser(base, "203.0.113.2")
+    bo.req("POST", f"/join/{code}", {"user[name]": "Bo Member", "user[email_address]": "bo@example.com", "user[password]": PW})
+    print("    Bo's memberships:", q(db, "select room_id from memberships m join users u on u.id = m.user_id where u.email_address = 'bo@example.com'"))
+    bo.req("GET", "/searches")
+    bo.req("GET", "/searches?q=hello")
+    bo.req("GET", "/")
+
+
 SCENARIOS = {f.__name__[2:]: f for f in [s_destroy_subclass, s_direct_show, s_unban_deactivated, s_ban_deactivated,
-                                        s_closed_grants_deactivated, s_direct_involvement, s_unban_misses_open_rooms]}
+                                        s_closed_grants_deactivated, s_direct_involvement, s_unban_misses_open_rooms,
+                                        s_search_without_rooms]}
 
 
 def main():

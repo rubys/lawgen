@@ -417,3 +417,75 @@ class World:
         self.out.write(json.dumps(rec, ensure_ascii=False) + "\n")
         self.out.flush()
         return rec
+
+
+# ---------------------------------------------------------------- Action Cable (presence)
+
+
+def cable_subscribe_many(base, cookies, identifier, k, timeout=6.0):
+    """Open k Action Cable connections with the given cookies at once and
+    subscribe each to `identifier`. Returns (sockets, confirmed, rejected)."""
+    import websocket
+    url = base.replace("http", "ws", 1) + "/cable"
+    origin = base
+    cookie = "; ".join(f"{n}={v}" for n, v in cookies.items())
+    socks, confirmed, rejected = [None] * k, [False] * k, [False] * k
+    barrier = threading.Barrier(k)
+
+    def one(i):
+        try:
+            ws = websocket.create_connection(url, subprotocols=["actioncable-v1-json"], timeout=timeout,
+                                             header=[f"Origin: {origin}", f"User-Agent: {UA}"], cookie=cookie)
+        except Exception:
+            try:
+                barrier.wait(timeout)
+            except Exception:
+                pass
+            return
+        socks[i] = ws
+        deadline = time.time() + timeout
+        # wait for the welcome, then subscribe all together
+        while time.time() < deadline:
+            try:
+                d = json.loads(ws.recv() or "{}")
+            except Exception:
+                break
+            if d.get("type") == "welcome":
+                break
+        try:
+            barrier.wait(timeout)
+        except Exception:
+            pass
+        ws.send(json.dumps({"command": "subscribe", "identifier": identifier}))
+        while time.time() < deadline:
+            try:
+                d = json.loads(ws.recv() or "{}")
+            except Exception:
+                return
+            if d.get("type") == "confirm_subscription":
+                confirmed[i] = True
+                return
+            if d.get("type") == "reject_subscription":
+                rejected[i] = True
+                return
+
+    ths = [threading.Thread(target=one, args=(i,)) for i in range(k)]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    return [s for s in socks if s], sum(confirmed), sum(rejected)
+
+
+def record_custom(world, kind, fn, extra):
+    """A step that is not an HTTP request (cable traffic): pre, fn(), settle, post."""
+    pre = world.state()
+    more = fn() or {}
+    post = world.settle(wrote=True)
+    rec = {"kind": kind, "reqs": [], "resps": [], "pre": pre, "post": post, "mids": [], "subs": [], "cable": [],
+           "extra": [[k, int(v)] for k, v in dict(extra, **more).items()]}
+    world.step_no += 1
+    rec["i"] = world.step_no
+    world.out.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    world.out.flush()
+    return rec

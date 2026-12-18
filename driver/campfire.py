@@ -738,6 +738,38 @@ class Campfire:
         self.run("single", Call("GET", k, p, query=q, actor=s, tag="cache_warm"))
         self.run("cachecmp", [Call("GET", k, p, query=q, actor=s, tag="cache_main"), Call("GET", k, p, query=q, actor=s, server="fresh", tag="cache_fresh")])
 
+    # ------------------------------------------------ presence (Action Cable)
+    def presence(self, s=None):
+        """k tabs of one user open the room at once (PresenceChannel), then close."""
+        st_ = self.state()
+        s = s or self.any_slot()
+        if not s:
+            return
+        rooms = [m["room_id"] for m in st_["memberships"] if m["user_id"] == s.uid and m["connected_at"] is None]
+        if not rooms:
+            return
+        rid = self.rnd.choice(rooms)
+        k = self.rnd.choice([2, 3, 4, 4])
+        ident = json.dumps({"channel": "PresenceChannel", "room_id": rid})
+        socks = []
+
+        def open_():
+            nonlocal socks
+            socks, conf, rej = L.cable_subscribe_many(self.w.base, s.http.cookies.get_dict(), ident, k)
+            return {"confirmed": conf, "rejected": rej}
+        L.record_custom(self.w, "presence", open_, {"user": s.uid, "room": rid, "tabs": k})
+        self.note("presence")
+
+        def close_():
+            for ws in socks:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+            time.sleep(0.3)
+            return {}
+        L.record_custom(self.w, "presence_close", close_, {"user": s.uid, "room": rid, "tabs": k})
+
     # ------------------------------------------------ one weighted action
     def act(self):
         ss = self.slots()
@@ -762,7 +794,7 @@ class Campfire:
             (2, lambda: self.password_reset(concurrent=self.rnd.random() < 0.5, reuse=self.rnd.random() < 0.15)),
             (2, self.race_direct), (2, self.race_deactivate), (3, self.revocation), (4, self.cache_compare),
             (1, lambda: self.join(len(self.users) + 1, code=None if self.rnd.random() < 0.7 else "wrong-code") if len(self.users) < MAX_USERS else None),
-            (2, lambda: self.banned_ip_write(s)),
+            (2, lambda: self.banned_ip_write(s)), (3, lambda: self.presence(s)),
         ]
         total = sum(w for w, _ in acts)
         x = self.rnd.random() * total

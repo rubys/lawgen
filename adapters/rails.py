@@ -42,6 +42,10 @@ class Target:
         e = dict(os.environ)
         e["PATH"] = RUBY_BIN + ":" + e["PATH"]
         e.update(self.BASE_ENV)
+        # gems installed once, shared by the mutant copies
+        bundle = os.path.join(self.work, "bundle")
+        if os.path.isdir(bundle):
+            e["BUNDLE_PATH"] = bundle
         return e
 
     # ---- one-time preparation (dependencies, assets, the shared seed)

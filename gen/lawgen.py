@@ -608,7 +608,9 @@ class Gen:
     def route_laws(self, routes):
         app, C = self.app, self.C
         self.law("http.no_server_error", "http.no_server_error", "Rails-wide: an action that raises answers 500",
-                 "no response is a 5xx or a dropped connection", "true", "s.resps.all (·.status < 500)",
+                 "no response to a request outside the live route table is a 5xx or a dropped connection",
+                 "!(s.reqs.all (fun q => liveRoutes.contains q.route))",
+                 "(List.zip s.reqs s.resps).all (fun (q, p) => liveRoutes.contains q.route || p.status < 500)",
                  's!"statuses {s.resps.map (·.status)}"')
         for r in routes:
             key, c, action, verb = r["key"], r["controller"], r["action"], r["verb"]
@@ -617,6 +619,11 @@ class Gen:
             on = f"onRoute s {lean_str(key)}"
             rloc = f"config/routes.rb → {c}#{action}"
             needs_auth = "require_authentication" in targets
+            self.law(f"no_server_error {key}", "no_server_error", f"{rloc} (an action that raises answers 500)",
+                     "no response to this route is a 5xx or a dropped connection",
+                     f"s.reqs.any (·.route == {lean_str(key)})",
+                     f"(List.zip s.reqs s.resps).all (fun (q, p) => q.route != {lean_str(key)} || p.status < 500)",
+                     's!"statuses {s.resps.map (·.status)}"')
             if verb == "GET":
                 self.law(f"get.readonly {key}", "get.readonly", f"{rloc} (GET is safe)",
                          "a GET changes no row", on, "s.pre == s.post", "diffSummary s.pre s.post")
@@ -634,7 +641,7 @@ class Gen:
                 fl = next(f for f in filters if f["target"] == "require_authentication")
                 self.law(f"auth.required {key}", "auth.required", app.src.loc(fl.get("target_span")),
                          "a request without a signed-in active user's session is redirected to /session/new and changes nothing",
-                         f"{on} && !s.req.bot && !authed s.pre s.req",
+                         f"{on} && !s.req.bot && !authed s.pre s.req" + (" && !validBotKey s.pre ((s.req.param \"bot_key\").getD \"\")" if "bot_key" in r["path_params"] else ""),
                          "s.resp.status == 302 && endsWith s.resp.location \"/session/new\" && s.pre == s.post",
                          "diffSummary s.pre s.post")
             if "redirect_signed_in_user_to_root" in targets:
@@ -643,7 +650,11 @@ class Gen:
                          "a signed-in user is redirected to / and nothing changes",
                          f"{on} && authed s.pre s.req && s.req.site != \"cross-site\"",
                          "s.resp.status == 302 && endsWith s.resp.location \"/\" && s.pre == s.post", "diffSummary s.pre s.post")
-            if "deny_bots" in targets:
+            # deny_bots refuses requests *authenticated* by a bot key, and bot
+            # authentication happens only inside require_authentication: where
+            # that filter is skipped, a bot key authenticates nothing
+            # (over-claim found against Rails; README).
+            if "deny_bots" in targets and needs_auth and targets.index("require_authentication") < targets.index("deny_bots"):
                 fl = next(f for f in filters if f["target"] == "deny_bots")
                 self.law(f"deny_bots {key}", "deny_bots", app.src.loc(fl.get("target_span")),
                          "a request authenticated by a bot key is refused with 403 and changes nothing",
@@ -858,6 +869,7 @@ class Gen:
             arms = "\n".join(f"  | {lean_str(c)} => r.{ident(c)}" for c in tb.colnames())
             L.append(f"def colOf{struct_name(t)} (r : {struct_name(t)}) (c : String) : Val :=\n  match c with\n{arms}\n  | _ => .null\n")
         L.append(PRELUDE)
+        L.append("def liveRoutes : List String := [" + ", ".join(lean_str(r["key"]) for r in routes) + "]\n")
         for _, code in self.helpers:
             L.append(code + "\n")
         L.append("def laws : List (Law State) := [")
@@ -920,6 +932,14 @@ def actorId (s : State) (r : Req) : Int := ((actorUser s r).bind (·.id.int?)).g
 /-- Signed in as an active user (SessionLookup: `user&.active?`). -/
 def authed (s : State) (r : Req) : Bool :=
   !r.bot && r.sid != 0 && (actorUser s r).any (·.status == .int 0)
+
+/-- `User.authenticate_bot`: "ID-TOKEN" names an active bot whose bot_token is TOKEN. -/
+def validBotKey (s : State) (key : String) : Bool :=
+  match key.splitOn "-" with
+  | [i, t] => !t.isEmpty && (match i.toInt? with
+      | some n => s.users.any (fun u => u.id == .int n && u.role == .int 2 && u.status == .int 0 && u.bot_token == .text t)
+      | none => false)
+  | _ => false
 
 def bannedIp (s : State) (ip : String) : Bool := s.bans.any (·.ip_address == .text ip)
 

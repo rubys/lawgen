@@ -65,7 +65,11 @@ def who (s : State) (q : Req) : Int :=
   if q.bot then q.actor
   else match (s.sessions.find? (·.id == .int q.sid)) with
     | some x => vi x.user_id
-    | none => 0
+    | none =>
+      -- a bot key in the path authenticates too (Authentication#authenticate_bot_by_path);
+      -- missing this was a law over-claim found against Rails (README)
+      let k := (q.param "bot_key").getD ""
+      if validBotKey s k then ((k.splitOn "-").head!.toInt?).getD 0 else 0
 
 /-- The user whose session the request carries, even if that session is gone
     (remembered from earlier states). -/
@@ -99,20 +103,26 @@ def directSets (s : State) : List (List Int) :=
 
 def uniqueSets (xs : List (List Int)) : Bool := xs.eraseDups.length == xs.length
 
-def openComplete (s : State) : Bool :=
+/-- Every active user picked by `pick` is a member of every open room. -/
+def openCompleteFor (pick : UsersRow → Bool) (s : State) : Bool :=
   (s.rooms.filter (·.type == .text "Rooms::Open")).all (fun r =>
-    (s.users.filter (·.status == .int 0)).all (fun u => memberOf s (vi u.id) (vi r.id)))
+    (s.users.filter (fun u => u.status == .int 0 && pick u)).all (fun u => memberOf s (vi u.id) (vi r.id)))
 
-def openMissing (s : State) : String :=
+def openMissingFor (pick : UsersRow → Bool) (s : State) : String :=
   let miss := (s.rooms.filter (·.type == .text "Rooms::Open")).flatMap (fun r =>
-    ((s.users.filter (·.status == .int 0)).filter (fun u => !memberOf s (vi u.id) (vi r.id))).map (fun u => (vi u.id, vi r.id)))
+    ((s.users.filter (fun u => u.status == .int 0 && pick u)).filter (fun u => !memberOf s (vi u.id) (vi r.id))).map (fun u => (vi u.id, vi r.id)))
   s!"active user not a member of open room (user, room): {miss}"
+
+def neverBanned (ctx : Ctx) (s : Step State) (u : UsersRow) : Bool :=
+  !ctx.ever "banned" [vi u.id] && !s.pre.users.any (fun x => x.id == u.id && x.status == .int 2)
 
 def deactivatedClean (s : State) : Bool :=
   (s.users.filter (·.status == .int 1)).all (fun u =>
     !s.sessions.any (·.user_id == u.id) && !s.push_subscriptions.any (·.user_id == u.id) &&
-    !s.searches.any (·.user_id == u.id) &&
-    (s.memberships.filter (·.user_id == u.id)).all (fun m => isDirect s (vi m.room_id)))
+    !s.searches.any (·.user_id == u.id))
+
+def sharedRoomsOf (s : State) (u : UsersRow) : List Int :=
+  ((s.memberships.filter (·.user_id == u.id)).filter (fun m => !isDirect s (vi m.room_id))).map (vi ·.room_id)
 
 def bodyOf (s : State) (mid : Val) : Option Val :=
   (s.action_text_rich_texts.find? (fun t => t.record_type == .text "Message" && t.record_id == mid)).map (·.body)
@@ -154,7 +164,8 @@ def unreadNull (s : State) (u r : Int) : Bool := (membership? s u r).all (·.unr
 def facts (s : State) : List (String × List Int) :=
   (s.memberships.map (fun m => ("member", [vi m.user_id, vi m.room_id]))) ++
   ((markRooms s).map (fun (n, r) => ("markroom", [(n : Int), r]))) ++
-  (s.sessions.map (fun x => ("session", [vi x.id, vi x.user_id])))
+  (s.sessions.map (fun x => ("session", [vi x.id, vi x.user_id]))) ++
+  ((s.users.filter (·.status == .int 2)).map (fun u => ("banned", [vi u.id])))
 
 def stepFacts (s : Step State) : List (String × List Int) :=
   (pairs s).filterMap (fun (q, p) => if isResetUse q && resetSuccess p then some ("reset_ok", [tokHash q]) else none)
@@ -221,16 +232,22 @@ def laws : List (Law State) := [
   -- Open rooms are complete
   { id := "open_rooms.complete",
     source := "app/models/rooms/open.rb:1 (Rooms open to all users), open.rb:6 grant_access_to_all_users, user.rb:29 grant_membership_to_open_rooms, room.rb:44 destroy_later closes an open room first",
-    says := "after every step, every active user is a member of every open room",
+    says := "after every step, every active user who was never banned is a member of every open room (users once banned: see open_rooms.complete.after_unban)",
     hyp := fun _ s => s.post.rooms.any (·.type == .text "Rooms::Open"),
-    concl := fun _ s => openComplete s.pre && openComplete s.post,
-    why := fun _ s => openMissing s.post },
+    concl := fun ctx s => openCompleteFor (neverBanned ctx s) s.pre && openCompleteFor (neverBanned ctx s) s.post,
+    why := fun ctx s => openMissingFor (neverBanned ctx s) s.post },
+  { id := "open_rooms.complete.after_unban",
+    source := "as open_rooms.complete; user/bannable.rb:17 unban (bans.delete_all; active!) grants nothing",
+    says := "an active user who was banned before is a member of every open room",
+    hyp := fun ctx s => s.post.rooms.any (·.type == .text "Rooms::Open") && s.post.users.any (fun u => u.status == .int 0 && !neverBanned ctx s u),
+    concl := fun ctx s => openCompleteFor (fun u => !neverBanned ctx s u) s.post,
+    why := fun ctx s => openMissingFor (fun u => !neverBanned ctx s u) s.post },
   { id := "open_rooms.complete.during",
     source := "as open_rooms.complete; user.rb:96 comment (one statement under the write lock, so no room is closed between reading and inserting)",
-    says := "every state a concurrent reader sees while a request runs has every active user in every open room",
+    says := "every state a concurrent reader sees while a request runs has every never-banned active user in every open room",
     hyp := fun _ s => !s.mids.isEmpty && s.mids.any (·.rooms.any (·.type == .text "Rooms::Open")),
-    concl := fun _ s => s.mids.all openComplete,
-    why := fun _ s => match s.mids.find? (!openComplete ·) with | some m => openMissing m | none => "" },
+    concl := fun ctx s => s.mids.all (openCompleteFor (neverBanned ctx s)),
+    why := fun ctx s => match s.mids.find? (!openCompleteFor (neverBanned ctx s) ·) with | some m => openMissingFor (neverBanned ctx s) m | none => "" },
   -- Direct rooms are unique
   { id := "direct.unique",
     source := "app/models/rooms/direct.rb:1 (a single set of users will always refer to the same direct room), direct.rb:7 find_or_create_for in a transaction",
@@ -261,6 +278,19 @@ def laws : List (Law State) := [
         | some i => (findId s.pre.messages i).any (fun m => vi m.creator_id == u)
         | none => false),
     why := fun _ s => s!"actor {who s.pre s.req}; {diffSummary s.pre s.post}" },
+  { id := "message.edit.creator_allowed",
+    source := "app/models/user/role.rb:9 can_administer?: self == record&.creator",
+    says := "the creator of a message, still a member of its room, can edit it: the update succeeds and the new text is stored",
+    hyp := fun _ s => s.single && s.req.route == "PATCH /rooms/:room_id/messages/:id" && plain s.pre s.req &&
+      (match s.req.paramInt "room_id", s.req.paramInt "id" with
+       | some r, some i => memberOf s.pre (who s.pre s.req) r &&
+           (findId s.pre.messages i).any (fun m => vi m.room_id == r && vi m.creator_id == who s.pre s.req)
+       | _, _ => false) && (s.req.attr "message[body]").isSome,
+    concl := fun _ s => s.resp.status < 400 &&
+      (match s.req.paramInt "id", s.req.attr "message[body]" with
+       | some i, some b => (marksIn b).all (fun n => match bodyOf s.post (.int i) with | some (.text t) => contains t (mkTok n) | _ => false)
+       | _, _ => false),
+    why := fun _ s => s!"{s.resp.status}; {diffSummary s.pre s.post}" },
   { id := "room.update_destroy.authorized",
     source := "app/controllers/rooms_controller.rb:33 ensure_can_administer (can_administer?(@room)); opens_controller.rb:3, closeds_controller.rb:3",
     says := "a room (shared, or a direct room through DELETE /rooms/:id) is changed or destroyed only by an administrator or its creator",
@@ -285,11 +315,23 @@ def laws : List (Law State) := [
     why := fun _ s => s!"restricted={restricted s.pre}, actor {who s.pre s.req}" },
   -- Deactivation and bans
   { id := "deactivated.clean",
-    source := "app/models/user.rb:57 deactivate (memberships.without_direct_rooms.delete_all, push_subscriptions, searches, sessions)",
-    says := "a deactivated user has no sessions, push subscriptions or searches, and memberships only in direct rooms",
+    source := "app/models/user.rb:57 deactivate (push_subscriptions, searches, sessions .delete_all)",
+    says := "a deactivated user has no sessions, push subscriptions or searches",
     hyp := fun _ s => s.post.users.any (·.status == .int 1),
     concl := fun _ s => deactivatedClean s.pre && deactivatedClean s.post,
-    why := fun _ s => s!"{(s.post.users.filter (·.status == .int 1)).map (fun u => (vi u.id, (s.post.sessions.filter (·.user_id == u.id)).length, (s.post.push_subscriptions.filter (·.user_id == u.id)).length, (s.post.searches.filter (·.user_id == u.id)).length, ((s.post.memberships.filter (·.user_id == u.id)).filter (fun m => !isDirect s.post (vi m.room_id))).map (vi ·.room_id)))} (user, sessions, push, searches, non-direct rooms)" },
+    why := fun _ s => s!"{(s.post.users.filter (·.status == .int 1)).map (fun u => (vi u.id, (s.post.sessions.filter (·.user_id == u.id)).length, (s.post.push_subscriptions.filter (·.user_id == u.id)).length, (s.post.searches.filter (·.user_id == u.id)).length))} (user, sessions, push, searches)" },
+  { id := "deactivated.leaves_shared_rooms",
+    source := "app/models/user.rb:61 deactivate (memberships.without_direct_rooms.delete_all)",
+    says := "when a user is deactivated, they are left with memberships in direct rooms only",
+    hyp := fun _ s => s.post.users.any (fun u => u.status == .int 1 && s.pre.users.any (fun x => x.id == u.id && x.status != .int 1)),
+    concl := fun _ s => (s.post.users.filter (fun u => u.status == .int 1 && s.pre.users.any (fun x => x.id == u.id && x.status != .int 1))).all (fun u => (sharedRoomsOf s.post u).isEmpty),
+    why := fun _ s => s!"{(s.post.users.filter (·.status == .int 1)).map (fun u => (vi u.id, sharedRoomsOf s.post u))}" },
+  { id := "deactivated.no_shared_memberships",
+    source := "app/models/user.rb:61 deactivate; rooms/closeds_controller.rb:62 grantees = User.where(id: grantee_ids) (not .active)",
+    says := "a deactivated user is never a member of a room that is not direct",
+    hyp := fun _ s => s.post.users.any (·.status == .int 1),
+    concl := fun _ s => [s.pre, s.post].all (fun st => (st.users.filter (·.status == .int 1)).all (fun u => (sharedRoomsOf st u).isEmpty)),
+    why := fun _ s => s!"{(s.post.users.filter (·.status == .int 1)).map (fun u => (vi u.id, sharedRoomsOf s.post u))} (user, shared rooms)" },
   { id := "banned.no_sessions",
     source := "app/models/user/bannable.rb:37 apply_ban (sessions.delete_all); session.rb:16 user_can_still_sign_in",
     says := "a banned user has no sessions",
@@ -344,6 +386,22 @@ def laws : List (Law State) := [
       (findId s.post.memberships (vi m.id)).any (!·.unread_at.isNull)),
     concl := fun _ s => (s.pre.memberships.filter (fun m => !m.unread_at.isNull && !isDirect s.pre (vi m.room_id))).all (fun m =>
       (findId s.post.memberships (vi m.id)).all (fun n => n.unread_at.isNull || n.unread_at == m.unread_at)) },
+  -- Presence (Action Cable)
+  { id := "presence.counts_tabs",
+    source := "app/models/membership/connectable.rb:24 present (with_lock ... so they take turns instead of losing a change)",
+    says := "when k tabs of a disconnected member subscribe to the room's presence at once, the membership counts k connections",
+    hyp := fun _ s => s.kind == "presence" && (s.extra.lookup "confirmed").getD 0 > 0 &&
+      (membership? s.pre ((s.extra.lookup "user").getD 0) ((s.extra.lookup "room").getD 0)).any (·.connected_at.isNull),
+    concl := fun _ s => (membership? s.post ((s.extra.lookup "user").getD 0) ((s.extra.lookup "room").getD 0)).all
+      (fun m => m.connections == .int ((s.extra.lookup "confirmed").getD 0)),
+    why := fun _ s => s!"confirmed {(s.extra.lookup "confirmed").getD 0}, connections {(membership? s.post ((s.extra.lookup "user").getD 0) ((s.extra.lookup "room").getD 0)).map (·.connections)}" },
+  { id := "presence.closed",
+    source := "app/models/membership/connectable.rb:35 disconnected (with_lock, connected_at nil once connections < 1)",
+    says := "when every tab closes, the membership has no connections and is disconnected",
+    hyp := fun _ s => s.kind == "presence_close" && (membership? s.post ((s.extra.lookup "user").getD 0) ((s.extra.lookup "room").getD 0)).isSome,
+    concl := fun _ s => (membership? s.post ((s.extra.lookup "user").getD 0) ((s.extra.lookup "room").getD 0)).all
+      (fun m => m.connections == .int 0 && m.connected_at.isNull),
+    why := fun _ s => s!"{(membership? s.post ((s.extra.lookup "user").getD 0) ((s.extra.lookup "room").getD 0)).map (fun m => (m.connections, m.connected_at))}" },
   -- Derived data kept by triggers and callbacks
   { id := "rooms.messages_count",
     source := "app/models/room/messages_count.rb:1 (Keeps rooms.messages_count correct for ordinary SQLite writes)",

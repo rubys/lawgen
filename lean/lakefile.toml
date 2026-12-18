@@ -1,0 +1,9 @@
+name = "lawgen"
+defaultTargets = ["lawcheck"]
+
+[[lean_lib]]
+name = "Lawgen"
+
+[[lean_exe]]
+name = "lawcheck"
+root = "Main"

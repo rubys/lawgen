@@ -1,4 +1,7 @@
-.work/
-.venv/
-.lake/
 __pycache__/
+.lake/
+.venv/
+.work/
+export/target/
+lean/.lake/
+lean/Lawgen/App.lean

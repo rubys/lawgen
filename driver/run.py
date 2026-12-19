@@ -105,6 +105,8 @@ def main():
                            "LAWGEN_MAPPING": os.path.join(gen, "mapping.json"), "LAWGEN_ROUTES": os.path.join(gen, "routes.json"),
                            "LAWGEN_STEPS": steps})
         import campfire
+        if hasattr(adapter, "jobs_idle"):
+            lawdriver.IDLE = lambda: adapter.jobs_idle(redis_port)
         orig = lawdriver.Mailbox
         lawdriver.Mailbox = lambda: mailbox   # the driver uses the sink started above
         t2 = time.time()

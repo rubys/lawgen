@@ -33,6 +33,7 @@ import requests
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 MAX_BODY = 400_000
+IDLE = None   # () -> bool: the target's background jobs are all done (None: unknown)
 
 MARK_RE = re.compile(r"qz(\d+)x")
 META_USER_RE = re.compile(r'<meta name="current-user-id" content="(\d+)"')
@@ -301,18 +302,29 @@ class World:
     def state(self):
         return self.reader.read()
 
-    def settle(self, first=None, wrote=True, max_wait=8.0):
-        """Wait until two reads `gap` apart agree: background jobs have run."""
+    def settle(self, first=None, wrote=True, max_wait=8.0, jobs_wait=30.0):
+        """Wait until two reads `gap` apart agree and, if the target can tell
+        (IDLE, set by the runner from the adapter), its background job queue
+        is empty and no job is running: the post-state is the step's whole
+        effect, not missing a job that starts after the reads agreed."""
         gap = 0.25 if wrote else 0.08
         last = first if first is not None else self.state()
         deadline = time.time() + max_wait
-        while time.time() < deadline:
+        while True:
             time.sleep(gap)
             cur = self.state()
-            if cur == last:
-                return cur
+            if cur == last or time.time() >= deadline:
+                if IDLE is None or not wrote:
+                    return cur
+                jd = time.time() + jobs_wait
+                while not IDLE() and time.time() < jd:
+                    time.sleep(0.05)
+                after = self.state()
+                if after == cur:
+                    return after
+                last, deadline = after, time.time() + max_wait
+                continue
             last = cur
-        return last
 
     def anon_ip(self):
         self.anon_n += 1

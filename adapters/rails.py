@@ -40,6 +40,33 @@ end
 }
 
 
+def _redis(port, *args):
+    """One command over RESP; returns int, str, list or None."""
+    import socket
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as so:
+        so.sendall(("*%d\r\n" % len(args) + "".join("$%d\r\n%s\r\n" % (len(a.encode()), a) for a in args)).encode())
+        f = so.makefile("rb")
+
+        def read():
+            line = f.readline().rstrip(b"\r\n")
+            t, rest = line[:1], line[1:]
+            if t == b":":
+                return int(rest)
+            if t in (b"+", b"-"):
+                return rest.decode()
+            if t == b"$":
+                n = int(rest)
+                if n < 0:
+                    return None
+                data = f.read(n + 2)[:-2]
+                return data.decode("utf-8", "replace")
+            if t == b"*":
+                n = int(rest)
+                return None if n < 0 else [read() for _ in range(n)]
+            return None
+        return read()
+
+
 class Target:
     name = "rails"
     # same environment for every instance, as in the verification repo's reference.env
@@ -136,6 +163,22 @@ class Target:
                              stderr=subprocess.STDOUT, start_new_session=True)
         self.procs.append(p)
         return p
+
+    def jobs_idle(self, redis_port):
+        """Resque (in the Puma process) has nothing queued and nothing running:
+        every resque:queue:* list is empty and no registered worker has a
+        resque:worker:ID payload (Resque writes it while a job runs)."""
+        try:
+            queues = _redis(redis_port, "SMEMBERS", "resque:queues")
+            for q in queues or []:
+                if _redis(redis_port, "LLEN", f"resque:queue:{q}"):
+                    return False
+            for w in _redis(redis_port, "SMEMBERS", "resque:workers") or []:
+                if _redis(redis_port, "EXISTS", f"resque:worker:{w}"):
+                    return False
+            return True
+        except OSError:
+            return True
 
     def base_url(self, port):
         return f"http://127.0.0.1:{port}"

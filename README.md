@@ -225,7 +225,114 @@ and rubix2 has no browser.
 
 The 28 earlier mutants plus `csrf-skipped-messages`.
 
-HAND_TABLE
+Summary: laws catch 25 of 29 and Campfire's tests catch 24 of 29 (both 21, laws only 4,
+tests only 3, neither 1, not viable 0). "(replay)" marks a catch made while replaying the
+clean run, before the fresh search. Two mutants, `direct-no-transaction` and
+`presence-no-lock`, first scored as law catches through 599s (the fd leak). Rescored
+after the fix, they are tests-only.
+
+The misses:
+* `search-unscoped` is tests-only: the search results are drawn from every room, and
+  no driven search hit another room's message.
+* `csrf-off` is caught by neither. Removing Campfire's own `protect_from_forgery` line
+  leaves Rails' default forgery protection on, so cross-site writes are still refused.
+  Probably equivalent.
+
+| mutant | outcome | laws beyond baseline | Campfire tests failing (beyond baseline) | law time |
+|---|---|---|---|---|
+| admin-only-off | both | `admin.only PATCH /account/bots/:id` (replay) | 8: `Accounts::CustomStylesControllerTest#test_non-admins_cannot_update`, `Accounts::Imports::RetriesControllerTest#test_only_administrators_can_try_again` … | 40.6 s |
+| ban-keeps-sessions | both | `banned.no_sessions` (replay) | 3: `User::BannableTest#test_banning_someone_who_only_signed_in_from_private_addresses_bans_them_without_banning_an_address`, `Users::BansControllerTest#test_create_bans_user_who_has_sessions_from_private_addresses` … | 66.0 s |
+| banned-ip-allowed | both | `banned_ip.refused` (replay) | 1: `BlockBannedRequestsTest#test_POST_requests_from_banned_IPs_are_blocked_with_429` | 62.1 s |
+| boosts-unscoped | laws-only | `scoped.current_user GET /messages/:message_id/boosts` (replay) | 0 | 65.6 s |
+| cache-key-no-user | laws-only | `cache.no_cross_user` (replay) | 0 | 65.8 s |
+| can-administer-anyone | both | `admin.or_creator DELETE /rooms/:room_id/messages/:id`, `message.edit_delete.authorized` (replay) | 4: `Messages::ByBotsControllerTest#test_destroy_can't_touch_a_message_the_bot_did_not_create`, `Messages::ByBotsControllerTest#test_update_can't_touch_a_message_the_bot_did_not_create` … | 63.5 s |
+| can-administer-ignores-creator | both | `message.edit.creator_allowed` (replay) | 8: `Accounts::CustomEmojisControllerTest#test_index_lists_every_emoji_by_name,_with_a_remove_button_only_on_the_ones_you_can_remove`, `Accounts::CustomEmojisControllerTest#test_people_remove_their_own_emoji,_and_admins_remove_any` … | 88.6 s |
+| csrf-off | neither | — | 0 | 140.0 s |
+| csrf-skipped-messages | laws-only | `csrf DELETE /rooms/:room_id/bot/messages/:id`, `csrf POST /rooms/:room_id/messages` (replay) | 0 | 40.7 s |
+| deactivate-keeps-memberships | both | `deactivated.leaves_shared_rooms` (replay) | 1: `UserTest#test_deactivating_a_user_deletes_push_subscriptions,_searches,_memberships_for_non-direct_rooms,_and_changes_their_email_address` | 64.9 s |
+| deactivate-keeps-sessions | both | `deactivated.clean` (replay) | 1: `UserTest#test_deactivating_a_user_deletes_their_sessions` | 67.2 s |
+| deny-bots-off | both | `deny_bots DELETE /account/custom_emojis/:id`, `deny_bots GET /`, `deny_bots POST /users/:user_id/push_subscriptions/:push_subscription_id/test_notifications`, `deny_bots PUT /rooms/:room_id/messages/:id` (replay) | 1: `Messages::ByBotsControllerTest#test_regular_messages_index_remains_denied_for_bots` | 40.8 s |
+| direct-no-transaction | tests-only | — | 1: `Rooms::DirectConcurrencyTest#test_two_requests_at_once_for_the_same_pair_get_the_same_room` | 143.9 s |
+| index-not-removed | both | `search_index.matches_messages` (replay) | 1: `RoomTest#test_destroying_one_message_at_a_time_leaves_nothing_of_the_room_behind` | 67.1 s |
+| join-no-open-rooms | both | `open_rooms.complete` (replay) | 3: `UserTest#test_creating_users_grants_membership_to_the_open_rooms`, `UserTest#test_memberships_granted_to_the_open_rooms_are_like_any_other` … | 36.0 s |
+| open-room-no-grant | both | `open_rooms.complete`, `open_rooms.complete.after_unban` (replay) | 4: `Rooms::OpenTest#test_grants_access_to_all_users_after_becoming_open`, `Rooms::OpenTest#test_grants_access_to_all_users_after_creation` … | 90.1 s |
+| password-change-keeps-sessions | both | `password.change_ends_sessions` (replay) | 8: `CachedResponsesTest#test_a_session_signed_out_by_a_password_change_isn't_served_from_a_cached_snapshot_or_page`, `ResetPasswordScriptTest#test_resets_a_password_without_the_current_one_and_signs_out_every_session` … | 65.0 s |
+| presence-no-lock | tests-only | — | 1: `MembershipTest#test_connections_that_open_together_each_count` | 143.6 s |
+| record-cache-no-epoch | both | `auth.required GET /account/edit` (replay) | 4: `CachedResponsesTest#test_a_commit_after_authentication_cannot_admit_captured_user_fields`, `CachedResponsesTest#test_a_session_signed_out_by_a_password_change_isn't_served_from_a_cached_snapshot_or_page` … | 67.2 s |
+| reset-check-outside-transaction | both | `reset_token.once.race` (replay) | 1: `UserPasswordResetTest#test_two_resets_with_the_same_token_at_the_same_time_can't_both_win` | 64.4 s |
+| response-cache-never-cleared | both | `auth.required GET /account/edit`, `auth.required GET /users/:user_id/sidebar` (replay) | 11: `CachedResponsesTest#test_a_cached_message_shows_a_custom_emoji_added_after_it_was_cached`, `CachedResponsesTest#test_a_commit_after_authentication_cannot_admit_captured_user_fields` … | 72.1 s |
+| room-creation-unrestricted | both | `room.create.restricted` (replay) | 2: `Rooms::ClosedsControllerTest#test_create_forbidden_by_non-admin_when_account_restricts_creation_to_admins`, `Rooms::OpensControllerTest#test_create_forbidden_by_non-admin_when_account_restricts_creation_to_admins` | 61.3 s |
+| room-destroy-anyone | both | `admin.or_creator DELETE /rooms/:id`, `room.update_destroy.authorized` (replay) | 3: `Rooms::ClosedsControllerTest#test_only_admins_or_creators_can_update`, `Rooms::OpensControllerTest#test_only_admins_or_creators_can_update` … | 44.2 s |
+| room-scope-all-rooms | both | `cache.no_cross_user`, `privacy.messages`, `scoped.current_user GET /rooms/:id` (replay) | 2: `CachedResponsesTest#test_cached_room_access_and_sessions_are_checked_afresh`, `Rooms::ClosedsControllerTest#test_remove_yourself` | 68.1 s |
+| roomscoped-any-member | both | `cache.no_cross_user`, `privacy.messages` (replay) | 5: `Rooms::InvolvementsControllerTest#test_a_non-admin_can_update_their_room_involvement`, `Rooms::InvolvementsControllerTest#test_update_involvement_sends_turbo_update_when_becoming_visible_and_when_going_invisible` … | 65.3 s |
+| search-unscoped | tests-only | — | 1: `Message::SearchableTest#test_bounded_search_keeps_older_reachable_hits_behind_inaccessible_matches` | 135.2 s |
+| unread-marks-invisible | laws-only | `unread.invisible` (replay) | 0 | 70.3 s |
+| unread-marks-poster | both | `unread.not_poster` (replay) | 1: `RoomTest#test_a_new_message_marks_unread_the_members_who_had_read_the_room_and_leaves_the_unread_ones_as_they_were` | 44.0 s |
+| unread-overwrites | both | `unread.keeps_earlier` (replay) | 1: `RoomTest#test_a_new_message_marks_unread_the_members_who_had_read_the_room_and_leaves_the_unread_ones_as_they_were` | 44.3 s |
+
+Outcomes: both 21, laws-only 4, neither 1, tests-only 3
+
+| law family | mutants caught |
+|---|---|
+| `cache.no_cross_user` | 3 |
+| `scoped.current_user` | 2 |
+| `admin.or_creator` | 2 |
+| `open_rooms.complete` | 2 |
+| `auth.required` | 2 |
+| `privacy.messages` | 2 |
+| `admin.only` | 1 |
+| `banned.no_sessions` | 1 |
+| `banned_ip.refused` | 1 |
+| `message.edit_delete.authorized` | 1 |
+| `message.edit.creator_allowed` | 1 |
+| `csrf` | 1 |
+| `deactivated.leaves_shared_rooms` | 1 |
+| `deactivated.clean` | 1 |
+| `deny_bots` | 1 |
+| `search_index.matches_messages` | 1 |
+| `open_rooms.complete.after_unban` | 1 |
+| `password.change_ends_sessions` | 1 |
+| `reset_token.once.race` | 1 |
+| `room.create.restricted` | 1 |
+| `room.update_destroy.authorized` | 1 |
+| `unread.invisible` | 1 |
+| `unread.not_poster` | 1 |
+| `unread.keeps_earlier` | 1 |
+
+| test file | mutants caught |
+|---|---|
+| `test/models/user_test.rb` | 4 |
+| `test/controllers/cached_responses_test.rb` | 4 |
+| `test/controllers/messages/by_bots_controller_test.rb` | 3 |
+| `test/models/room_test.rb` | 3 |
+| `test/controllers/rooms/opens_controller_test.rb` | 3 |
+| `test/controllers/rooms/closeds_controller_test.rb` | 3 |
+| `test/controllers/users/bans_controller_test.rb` | 2 |
+| `test/controllers/rooms_controller_test.rb` | 2 |
+| `test/models/record_cache_test.rb` | 2 |
+| `test/controllers/accounts_controller_test.rb` | 1 |
+| `test/controllers/accounts/imports/retries_controller_test.rb` | 1 |
+| `test/controllers/accounts/join_codes_controller_test.rb` | 1 |
+| `test/controllers/accounts/custom_styles_controller_test.rb` | 1 |
+| `test/controllers/accounts/imports_controller_test.rb` | 1 |
+| `test/controllers/accounts/users_controller_test.rb` | 1 |
+| `test/models/user/bannable_test.rb` | 1 |
+| `test/controllers/concerns/block_banned_requests_test.rb` | 1 |
+| `test/controllers/messages_controller_test.rb` | 1 |
+| `test/controllers/accounts/custom_emojis_controller_test.rb` | 1 |
+| `test/models/rooms/direct_concurrency_test.rb` | 1 |
+| `test/controllers/users_controller_test.rb` | 1 |
+| `test/models/rooms/open_test.rb` | 1 |
+| `test/controllers/users/profiles_controller_test.rb` | 1 |
+| `test/script/admin/reset_password_test.rb` | 1 |
+| `test/controllers/sessions/password_resets_controller_test.rb` | 1 |
+| `test/models/membership_test.rb` | 1 |
+| `test/models/user_password_reset_test.rb` | 1 |
+| `test/models/response_cache_test.rb` | 1 |
+| `test/controllers/fragment_cache_test.rb` | 1 |
+| `test/controllers/rooms/involvements_controller_test.rb` | 1 |
+| `test/controllers/rooms/refreshes_controller_test.rb` | 1 |
+| `test/models/message/searchable_test.rb` | 1 |
 
 ### Mechanical (150, unbiased sample)
 
@@ -234,7 +341,289 @@ rules for code versus strings/comments. It found 416 candidate single-operator
 mutants in `app/**/*.rb`, excluding `app/models/import/**`. A uniform random sample of
 150 (seed 1) gave 92 in models, 29 in controllers, 25 in helpers and 4 in channels.
 
-MECH_TABLE
+Summary: laws catch 14 of 150 and tests catch 80 of 150 (both 11, laws only 3, tests
+only 69, neither 67, not viable 0). No mutant failed to boot. The four that broke
+`first_run` or sign-in are counted as viable, since not every test failed. Many of
+the 67 "neither" look equivalent or unobservable over HTTP + SQLite, for example 12
+image dimensions in `app/models/sound.rb`, image variant sizes, `playable_video`, and
+opengraph fetching (no outbound HTTP is driven). The laws-only catches are:
+* `rooms_controller.rb:24` (`||`→`&&` in the RecordCache key), caught by
+  `scoped.current_user.type GET /rooms/opens/:id/edit`;
+* `rooms_controller.rb:53` (`&&`→`||`), a 500 on `GET /rooms/:room_id/@:message_id`;
+* `boost.rb:2` (`touch: true`→`false`), caught by `boosts.message.touch`.
+
+Two mechanical mutants first had 599 artifacts and were rescored.
+`accounts/users_controller.rb:24` lost its law catch.
+
+| mutant | outcome | laws beyond baseline | Campfire tests failing (beyond baseline) | law time |
+|---|---|---|---|---|
+| `app/channels/room_messages_channel.rb:23:34:const-inc` | neither | — | 0 | 153.4 s |
+| `app/channels/room_messages_channel.rb:23:44:eq-ne` | tests-only | — | 2: `RoomMessagesViaStockTurboChannelTest#test_the_stock_turbo_channel_refuses_to_serve_a_room_message_stream`, `RoomMessagesViaStockTurboChannelTest#test_the_stock_turbo_channel_still_serves_the_room_list_stream` | 153.6 s |
+| `app/channels/room_messages_channel.rb:27:54:const-inc` | neither | — | 0 | 154.7 s |
+| `app/channels/room_messages_channel.rb:29:33:and-or` | tests-only | — | 4: `RoomMessagesChannelTest#test_a_member_may_subscribe_to_a_room's_message_stream`, `RoomMessagesChannelTest#test_a_revoked_member_may_not_re-subscribe_with_a_stream_name_harvested_while_a_member` … | 155.1 s |
+| `app/controllers/accounts/custom_styles_controller.rb:7:36:true-false` | neither | — | 0 | 151.7 s |
+| `app/controllers/accounts/users_controller.rb:24:83:or-and` | tests-only | — | 1: `Accounts::UsersControllerTest#test_update` | 133.7 s |
+| `app/controllers/autocompletable/custom_emojis_controller.rb:3:74:const-inc` | tests-only | — | 1: `Autocompletable::CustomEmojisControllerTest#test_index_lists_at_most_20_emoji` | 150.7 s |
+| `app/controllers/autocompletable/custom_emojis_controller.rb:4:19:false-true` | neither | — | 0 | 151.7 s |
+| `app/controllers/autocompletable/users_controller.rb:23:31:or-and` | tests-only | — | 3: `Autocompletable::UsersControllerTest#test_search_matches_names_regardless_of_case_beyond_ASCII`, `Autocompletable::UsersControllerTest#test_search_results_escape_HTML_in_names` … | 154.0 s |
+| `app/controllers/autocompletable/users_controller.rb:3:105:const-inc` | neither | — | 0 | 151.5 s |
+| `app/controllers/autocompletable/users_controller.rb:6:35:false-true` | neither | — | 0 | 151.4 s |
+| `app/controllers/concerns/allow_browser.rb:4:63:const-inc` | neither | — | 0 | 150.7 s |
+| `app/controllers/concerns/authentication.rb:100:54:or-and` | both | `no_server_error POST /session` (replay) | 291: `Accounts::Bots::KeysControllerTest#test_update`, `Accounts::BotsControllerTest#test_create` … | 45.0 s |
+| `app/controllers/concerns/cached_responses.rb:110:35:and-or` | both | `no_server_error GET /rooms/:room_id/bot/messages` (replay) | 8: `CachedResponsesTest#test_cache_can_be_disabled`, `ContentSecurityPolicyTest#test_scripts_may_load_from_a_configured_asset_host,_however_it's_written` … | 64.2 s |
+| `app/controllers/concerns/cached_responses.rb:110:8:drop-not` | tests-only | — | 6: `CachedResponsesTest#test_a_commit_after_authentication_cannot_admit_captured_user_fields`, `CachedResponsesTest#test_a_compressed_page_answers_a_browser's_revalidation` … | 147.9 s |
+| `app/controllers/concerns/cached_responses.rb:113:8:drop-not` | tests-only | — | 12: `CachedResponsesTest#test_a_commit_after_authentication_cannot_admit_captured_user_fields`, `CachedResponsesTest#test_a_compressed_page_answers_a_browser's_revalidation` … | 149.7 s |
+| `app/controllers/concerns/cached_responses.rb:13:66:and-or` | neither | — | 0 | 148.5 s |
+| `app/controllers/concerns/cached_responses.rb:91:25:eq-ne` | tests-only | — | 6: `CachedResponsesTest#test_a_commit_after_authentication_cannot_admit_captured_user_fields`, `CachedResponsesTest#test_a_compressed_page_answers_a_browser's_revalidation` … | 149.0 s |
+| `app/controllers/concerns/cached_responses.rb:91:28:const-inc` | tests-only | — | 6: `CachedResponsesTest#test_a_commit_after_authentication_cannot_admit_captured_user_fields`, `CachedResponsesTest#test_a_compressed_page_answers_a_browser's_revalidation` … | 148.3 s |
+| `app/controllers/concerns/cached_responses.rb:91:70:and-or` | neither | — | 0 | 152.0 s |
+| `app/controllers/concerns/cached_responses.rb:91:89:eq-ne` | tests-only | — | 6: `CachedResponsesTest#test_a_commit_after_authentication_cannot_admit_captured_user_fields`, `CachedResponsesTest#test_a_compressed_page_answers_a_browser's_revalidation` … | 154.6 s |
+| `app/controllers/concerns/cached_responses.rb:93:24:eq-ne` | both | `no_server_error GET /rooms/:id`, `no_server_error GET /rooms/:room_id/messages`, `no_server_error GET /users/:user_id/sidebar` (replay) | 6: `CachedResponsesTest#test_a_cached_message_shows_a_custom_emoji_added_after_it_was_cached`, `CachedResponsesTest#test_a_commit_after_authentication_cannot_admit_captured_user_fields` … | 63.2 s |
+| `app/controllers/concerns/cached_responses.rb:99:66:eq-ne` | both | `cache.transparent` (replay) | 2: `CachedResponsesTest#test_a_compressed_page_answers_a_browser's_revalidation`, `CachedResponsesTest#test_gzip_bytes_are_reused_and_identity_negotiation_stays_separate` | 72.0 s |
+| `app/controllers/concerns/inline_script_hashes.rb:34:20:eq-ne` | both | `no_server_error POST /first_run` | 386: `Accounts::Bots::KeysControllerTest#test_update`, `Accounts::BotsControllerTest#test_create` … | 12.9 s |
+| `app/controllers/rooms_controller.rb:24:92:or-and` | laws-only | `scoped.current_user.type GET /rooms/opens/:id/edit` (replay) | 0 | 66.5 s |
+| `app/controllers/rooms_controller.rb:45:79:drop-not` | both | `room.create.restricted` (replay) | 2: `Rooms::ClosedsControllerTest#test_create_forbidden_by_non-admin_when_account_restricts_creation_to_admins`, `Rooms::OpensControllerTest#test_create_forbidden_by_non-admin_when_account_restricts_creation_to_admins` | 67.0 s |
+| `app/controllers/rooms_controller.rb:53:38:and-or` | laws-only | `no_server_error GET /rooms/:room_id/@:message_id` (replay) | 0 | 68.5 s |
+| `app/controllers/sessions_controller.rb:3:17:const-inc` | neither | — | 0 | 151.1 s |
+| `app/controllers/sessions/password_resets_controller.rb:5:17:const-inc` | neither | — | 0 | 145.8 s |
+| `app/controllers/users/email_address_changes_controller.rb:18:37:ne-eq` | both | `no_server_error GET /users/:user_id/email_address_changes/:token` (replay) | 6: `Users::EmailAddressChangesControllerTest#test_a_link_for_someone_else_changes_nothing`, `Users::EmailAddressChangesControllerTest#test_a_link_stops_working_once_the_email_address_changes_some_other_way` … | 70.7 s |
+| `app/controllers/users/email_verifications_controller.rb:27:51:ne-eq` | tests-only | — | 8: `Users::EmailVerificationsControllerTest#test_create_emails_a_link_to_finish_signing_up`, `Users::EmailVerificationsControllerTest#test_create_sends_nothing_to_anything_but_one_email_address` … | 150.2 s |
+| `app/controllers/users/profiles_controller.rb:55:6:drop-not` | tests-only | — | 2: `Users::ProfilesControllerTest#test_any_current_password_sent_counts_toward_the_rate_limit,_however_blank_it_looks`, `Users::ProfilesControllerTest#test_attempts_to_change_the_password_are_rate_limited_like_signing_in` | 152.4 s |
+| `app/controllers/users/sidebars_controller.rb:16:123:const-inc` | neither | — | 0 | 152.6 s |
+| `app/helpers/application_helper.rb:27:42:or-and` | neither | — | 0 | 155.8 s |
+| `app/helpers/application_helper.rb:3:26:or-and` | neither | — | 0 | 146.9 s |
+| `app/helpers/broadcasts_helper.rb:10:40:true-false` | neither | — | 0 | 146.3 s |
+| `app/helpers/color_scheme_helper.rb:15:23:eq-ne` | neither | — | 0 | 140.9 s |
+| `app/helpers/content_filters/remove_solo_unfurled_link_text.rb:34:60:or-and` | tests-only | — | 2: `ContentFiltersTest#test_entire_message_contains_an_unfurled_URL_from_x.com_but_unfurls_to_twitter.com`, `ContentFiltersTest#test_entire_message_contains_an_unfurled_URL_from_x.com_with_query_params` | 140.7 s |
+| `app/helpers/content_filters/remove_solo_unfurled_link_text.rb:42:19:and-or` | neither | — | 0 | 140.6 s |
+| `app/helpers/content_filters/remove_solo_unfurled_link_text.rb:7:31:eq-ne` | tests-only | — | 5: `ContentFiltersTest#test_entire_message_contains_an_unfurled_URL`, `ContentFiltersTest#test_entire_message_contains_an_unfurled_URL_from_x.com_but_unfurls_to_twitter.com` … | 140.6 s |
+| `app/helpers/content_filters/sanitize_attributes.rb:38:34:plus-minus` | tests-only | — | 3: `ContentFiltersTest#test_SanitizeAttributes_neutralizes_unsafe_input_and_preserves_benign_content_on_its_isolated_sanitizer`, `ContentFiltersTest#test_message_with_a_table_keeps_the_table` … | 140.6 s |
+| `app/helpers/content_filters/sanitize_attributes.rb:3:4:true-false` | tests-only | — | 4: `ContentFiltersTest#test_SanitizeAttributes_neutralizes_unsafe_input_and_preserves_benign_content_on_its_isolated_sanitizer`, `ContentFiltersTest#test_message_with_a_data_URI_link` … | 141.5 s |
+| `app/helpers/custom_emojis_helper.rb:26:41:true-false` | neither | — | 0 | 140.4 s |
+| `app/helpers/messages/attachment_presentation.rb:10:44:or-and` | tests-only | — | 7: `Message::PlayableVideoTest#test_an_HEVC_video_gets_an_H.264_copy_in_a_job,_which_the_room_switches_to,_and_keeps_its_original`, `MessagesCachingTest#test_a_page_of_messages_loads_whether_their_previews_were_made_along_with_the_messages,_not_one_at_a_time` … | 140.3 s |
+| `app/helpers/messages/attachment_presentation.rb:127:80:true-false` | neither | — | 0 | 140.1 s |
+| `app/helpers/messages/attachment_presentation.rb:87:49:and-or` | neither | — | 0 | 141.0 s |
+| `app/helpers/messages/attachment_presentation.rb:87:59:le-lt` | neither | — | 0 | 140.6 s |
+| `app/helpers/messages_helper.rb:102:36:and-or` | tests-only | — | 1: `FragmentRenderingTest#test_detached_broadcasts_bypass_fragments_without_a_pre-render_model_snapshot` | 140.4 s |
+| `app/helpers/messages_helper.rb:102:39:drop-not` | tests-only | — | 1: `MessagesHelperTest#test_plain_text_presentation_is_reused_by_content_rather_than_database_epoch` | 137.5 s |
+| `app/helpers/messages_helper.rb:11:65:true-false` | neither | — | 0 | 138.2 s |
+| `app/helpers/messages_helper.rb:84:67:or-and` | neither | — | 0 | 137.1 s |
+| `app/helpers/rich_text_helper.rb:16:28:true-false` | neither | — | 0 | 138.3 s |
+| `app/helpers/rooms_helper.rb:38:66:const-inc` | neither | — | 0 | 137.0 s |
+| `app/helpers/rooms_helper.rb:45:61:const-inc` | neither | — | 0 | 138.0 s |
+| `app/helpers/rooms/involvements_helper.rb:33:77:plus-minus` | neither | — | 0 | 138.0 s |
+| `app/helpers/rooms/involvements_helper.rb:33:82:or-and` | neither | — | 0 | 137.2 s |
+| `app/helpers/translations_helper.rb:49:44:const-inc` | neither | — | 0 | 137.7 s |
+| `app/helpers/users/profiles_helper.rb:12:61:const-inc` | neither | — | 0 | 136.5 s |
+| `app/models/account.rb:11:112:false-true` | tests-only | — | 6: `AccountTest#test_settings`, `Accounts::CustomEmojisControllerTest#test_a_name_taken_by_someone_adding_the_same_emoji_at_the_same_moment_says_why` … | 141.7 s |
+| `app/models/account.rb:12:28:false-true` | tests-only | — | 7: `AccountTest#test_email_addresses_are_verified_only_when_turned_on_and_email_is_on`, `AccountTest#test_settings` … | 27.7 s |
+| `app/models/account.rb:15:24:or-and` | tests-only | — | 6: `Accounts::CustomEmojisControllerTest#test_a_name_taken_by_someone_adding_the_same_emoji_at_the_same_moment_says_why`, `Accounts::CustomEmojisControllerTest#test_an_emoji_that_can't_be_saved_answers_a_form_submission_with_just_the_errors,_so_the_picked_image_stays` … | 138.3 s |
+| `app/models/account.rb:5:50:const-inc` | neither | — | 0 | 139.6 s |
+| `app/models/account.rb:6:50:const-inc` | neither | — | 0 | 139.4 s |
+| `app/models/account.rb:9:32:true-false` | tests-only | — | 2: `AccountTest#test_a_logo_with_more_pixels_than_the_limit_is_rejected`, `AccountsControllerTest#test_a_logo_with_more_pixels_than_the_limit_isn't_saved` | 139.2 s |
+| `app/models/account/joinable.rb:14:44:const-inc` | tests-only | — | 1: `Account::JoinableTest#test_new_accounts_get_a_joinable_code` | 137.4 s |
+| `app/models/application_platform.rb:34:35:and-or` | neither | — | 0 | 138.5 s |
+| `app/models/application_platform.rb:42:4:drop-not` | tests-only | — | 1: `RoomsControllerTest#test_show_renders_notification_help_for_each_platform` | 137.4 s |
+| `app/models/boost.rb:2:30:true-false` | laws-only | `boosts.message.touch` (replay) | 0 | 89.1 s |
+| `app/models/current.rb:4:51:true-false` | both | `no_server_error POST /first_run` | 429: `Accounts::Bots::KeysControllerTest#test_update`, `Accounts::BotsControllerTest#test_create` … | 10.8 s |
+| `app/models/custom_emoji.rb:12:50:const-inc` | neither | — | 0 | 135.5 s |
+| `app/models/custom_emoji.rb:12:55:const-inc` | neither | — | 0 | 137.9 s |
+| `app/models/custom_emoji.rb:17:29:true-false` | neither | — | 0 | 136.9 s |
+| `app/models/custom_emoji.rb:63:9:drop-not` | tests-only | — | 15: `Accounts::CustomEmojisControllerTest#test_a_name_taken_by_someone_adding_the_same_emoji_at_the_same_moment_says_why`, `Accounts::CustomEmojisControllerTest#test_anyone_can_add_an_emoji` … | 139.9 s |
+| `app/models/import.rb:10:31:true-false` | neither | — | 0 | 137.7 s |
+| `app/models/import.rb:43:31:and-or` | neither | — | 0 | 138.1 s |
+| `app/models/import.rb:70:18:lt-le` | neither | — | 0 | 136.0 s |
+| `app/models/import.rb:82:69:const-inc` | tests-only | — | 2: `Import::DiscordTest#test_imports_channels_exported_with_DiscordChatExporter`, `Import::SlackTest#test_imports_people,_rooms_and_messages_from_a_Slack_export` | 138.4 s |
+| `app/models/membership/connectable.rb:22:34:ge-gt` | neither | — | 0 | 137.3 s |
+| `app/models/membership/connectable.rb:29:72:const-inc` | both | `presence.closed`, `presence.counts_tabs` (replay) | 5: `MembershipTest#test_connections_that_close_together_leave_the_member_disconnected`, `MembershipTest#test_connections_that_open_together_each_count` … | 62.0 s |
+| `app/models/membership/connectable.rb:40:47:lt-le` | tests-only | — | 1: `MembershipTest#test_disconnecting` | 135.5 s |
+| `app/models/membership/connectable.rb:56:49:true-false` | neither | — | 0 | 136.0 s |
+| `app/models/membership/connectable.rb:56:78:const-inc` | tests-only | — | 1: `MembershipTest#test_disconnecting_resets_stale_connection_count` | 135.6 s |
+| `app/models/message.rb:36:48:or-and` | tests-only | — | 7: `Message::AttachmentTest#test_creating_a_blank_message_with_attachment_will_use_filename_as_plain_text_body`, `Message::CreationTest#test_an_attachment-only_message_is_attached_before_its_filename_is_indexed` … | 137.0 s |
+| `app/models/message/attachment.rb:23:32:or-and` | tests-only | — | 42: `ActiveStorageProcessedRepresentationsTest#test_a_message's_thumbnail_is_served`, `Import::DiscordTest#test_imports_channels_exported_with_DiscordChatExporter` … | 137.2 s |
+| `app/models/message/attachment.rb:23:45:le-lt` | tests-only | — | 1: `Message::AttachmentTest#test_an_attachment_over_the_size_limit_is_refused,_and_one_at_it_is_kept` | 138.3 s |
+| `app/models/message/pagination.rb:19:6:true-false` | both | `no_server_error GET /rooms/:room_id/refresh` (replay) | 71: `BlockBannedRequestsTest#test_GET_requests_from_banned_IPs_are_allowed`, `CachedResponsesTest#test_a_cached_message_shows_a_custom_emoji_added_after_it_was_cached` … | 46.2 s |
+| `app/models/message/pagination.rb:52:36:plus-minus` | neither | — | 0 | 139.2 s |
+| `app/models/message/pagination.rb:52:50:plus-minus` | neither | — | 0 | 139.9 s |
+| `app/models/message/playable_video.rb:103:35:or-and` | tests-only | — | 3: `Message::PlayableVideoTest#test_H.264_in_another_container_is_copied_into_an_MP4_as_it_is`, `Message::PlayableVideoTest#test_a_message_deleted_while_its_copy_is_made_gets_no_copy,_and_the_copy_is_removed` … | 140.3 s |
+| `app/models/message/playable_video.rb:107:36:or-and` | tests-only | — | 5: `Message::PlayableVideoTest#test_H.264_in_another_container_is_copied_into_an_MP4_as_it_is`, `Message::PlayableVideoTest#test_a_message_deleted_while_its_copy_is_made_gets_no_copy,_and_the_copy_is_removed` … | 140.0 s |
+| `app/models/message/playable_video.rb:56:37:eq-ne` | tests-only | — | 3: `Message::PlayableVideoTest#test_H.264_in_another_container_is_copied_into_an_MP4_as_it_is`, `Message::PlayableVideoTest#test_an_H.264_MP4_plays_as_it_is` … | 138.8 s |
+| `app/models/message/playable_video.rb:60:24:and-or` | tests-only | — | 1: `Message::PlayableVideoTest#test_H.264_in_another_container_is_copied_into_an_MP4_as_it_is` | 138.6 s |
+| `app/models/message/playable_video.rb:60:51:eq-ne` | tests-only | — | 2: `Message::PlayableVideoTest#test_H.264_in_another_container_is_copied_into_an_MP4_as_it_is`, `Message::PlayableVideoTest#test_an_H.264_MP4_plays_as_it_is` | 138.9 s |
+| `app/models/message/playable_video.rb:69:56:const-inc` | neither | — | 0 | 139.5 s |
+| `app/models/message/playable_video.rb:97:39:true-false` | neither | — | 0 | 139.0 s |
+| `app/models/message/searchable.rb:27:61:const-inc` | tests-only | — | 1: `Message::SearchableTest#test_bounded_search_keeps_older_reachable_hits_behind_inaccessible_matches` | 139.5 s |
+| `app/models/message/searchable.rb:29:63:eq-ne` | tests-only | — | 3: `Message::SearchableTest#test_bounded_search_keeps_older_reachable_hits_behind_inaccessible_matches`, `SearchesControllerTest#test_finding_reachable_messages` … | 138.9 s |
+| `app/models/message/searchable.rb:32:18:lt-gt` | tests-only | — | 1: `Message::SearchableTest#test_bounded_search_keeps_older_reachable_hits_behind_inaccessible_matches` | 139.2 s |
+| `app/models/message/searchable.rb:32:18:lt-le` | neither | — | 0 | 139.1 s |
+| `app/models/message/searchable.rb:54:65:or-and` | tests-only | — | 3: `Message::SearchableTest#test_a_new_attachment_replaces_the_old_file_name_in_the_index`, `Message::SearchableTest#test_message_body_is_indexed_and_searchable` … | 139.1 s |
+| `app/models/opengraph/fetch.rb:33:81:eq-ne` | tests-only | — | 30: `Opengraph::FetchTest#test_#fetch_document_discards_other_content_types`, `Opengraph::FetchTest#test_#fetch_document_does_not_follow_redirects_to_private_networks` … | 139.2 s |
+| `app/models/opengraph/fetch.rb:69:45:plus-minus` | tests-only | — | 2: `Opengraph::FetchTest#test_#fetch_document_ignores_large_responses_that_were_lying_about_their_content_length`, `Opengraph::FetchTest#test_#fetch_document_ignores_large_responses_that_were_missing_their_content_length` | 139.0 s |
+| `app/models/opengraph/fetch.rb:7:18:const-inc` | neither | — | 0 | 138.8 s |
+| `app/models/opengraph/fetch.rb:84:28:eq-ne` | tests-only | — | 16: `Opengraph::FetchTest#test_#fetch_document_discards_other_content_types`, `Opengraph::FetchTest#test_#fetch_document_fetches_valid_HTML` … | 139.9 s |
+| `app/models/opengraph/fetch.rb:88:35:le-lt` | neither | — | 0 | 139.0 s |
+| `app/models/opengraph/metadata/fetching.rb:63:69:ne-eq` | tests-only | — | 2: `UnfurlLinksControllerTest#test_create_for_twitter.com`, `UnfurlLinksControllerTest#test_create_for_x.com` | 138.7 s |
+| `app/models/pixel_limit.rb:11:69:gt-ge` | tests-only | — | 1: `Message::AttachmentTest#test_creating_a_message_makes_no_thumbnail_of_an_image_with_more_pixels_than_the_limit` | 138.1 s |
+| `app/models/pixel_limit.rb:11:6:drop-not` | tests-only | — | 33: `AccountTest#test_logo_variant_is_a_resized_variant_of_a_variable_logo`, `Accounts::CustomEmojisControllerTest#test_a_name_taken_by_someone_adding_the_same_emoji_at_the_same_moment_says_why` … | 138.0 s |
+| `app/models/push/subscription.rb:14:33:true-false` | tests-only | — | 1: `Push::SubscriptionTest#test_rejects_blank_endpoint` | 138.6 s |
+| `app/models/push/subscription.rb:32:62:const-inc` | tests-only | — | 17: `Push::SubscriptionTest#test_accepts_all_permitted_push_service_domains`, `Push::SubscriptionTest#test_delivery_sends_with_the_pinned_endpoint_ip` … | 138.8 s |
+| `app/models/push/subscription.rb:32:66:and-or` | tests-only | — | 2: `Push::SubscriptionTest#test_delivery_is_skipped_for_a_non-permitted_host_even_when_it_resolves_publicly`, `Push::SubscriptionTest#test_delivery_is_skipped_for_a_permitted_host_on_a_non-default_port` | 138.0 s |
+| `app/models/push/subscription.rb:44:32:ne-eq` | tests-only | — | 13: `Push::SubscriptionTest#test_accepts_all_permitted_push_service_domains`, `Push::SubscriptionTest#test_rejects_endpoint_on_a_non-default_port` … | 138.1 s |
+| `app/models/push/subscription.rb:46:30:ne-eq` | tests-only | — | 12: `Push::SubscriptionTest#test_accepts_all_permitted_push_service_domains`, `Push::SubscriptionTest#test_rejects_endpoint_on_a_non-default_port` … | 139.2 s |
+| `app/models/push/subscription.rb:48:12:drop-not` | tests-only | — | 11: `Push::SubscriptionTest#test_accepts_all_permitted_push_service_domains`, `Push::SubscriptionTest#test_rejects_endpoint_that_resolves_to_link-local_IP_(AWS_IMDS)` … | 139.4 s |
+| `app/models/push/subscription.rb:58:13:eq-ne` | tests-only | — | 5: `Push::SubscriptionTest#test_delivery_is_skipped_for_a_non-permitted_host_even_when_it_resolves_publicly`, `Push::SubscriptionTest#test_rejects_endpoint_whose_host_only_suffix-matches_a_permitted_host` … | 139.1 s |
+| `app/models/record_cache.rb:17:106:eq-ne` | tests-only | — | 4: `CachedResponsesTest#test_a_session_signed_out_by_a_password_change_isn't_served_from_a_cached_snapshot_or_page`, `RecordCacheTest#test_a_commit_while_loading_records_prevents_admission_under_the_old_epoch` … | 138.5 s |
+| `app/models/record_cache.rb:5:78:drop-not` | tests-only | — | 8: `CachedResponsesTest#test_a_session_signed_out_by_a_password_change_isn't_served_from_a_cached_snapshot_or_page`, `Messages::BoostsControllerTest#test_index_looks_up_the_boosters_of_all_boosts_at_once` … | 138.9 s |
+| `app/models/response_cache.rb:33:46:eq-ne` | tests-only | — | 9: `CachedResponsesTest#test_a_reused_page_carries_the_same_enforcing_policy,_with_no_nonce`, `CachedResponsesTest#test_a_session_signed_out_by_a_password_change_isn't_served_from_a_cached_snapshot_or_page` … | 138.1 s |
+| `app/models/response_cache.rb:47:24:plus-minus` | tests-only | — | 1: `ResponseCacheTest#test_byte_budget_evicts_oldest_and_bypasses_oversized_entries_and_keys` | 140.4 s |
+| `app/models/response_cache.rb:48:27:gt-ge` | neither | — | 0 | 139.9 s |
+| `app/models/response_cache.rb:51:36:eq-ne` | tests-only | — | 9: `CachedResponsesTest#test_a_reused_page_carries_the_same_enforcing_policy,_with_no_nonce`, `CachedResponsesTest#test_a_session_signed_out_by_a_password_change_isn't_served_from_a_cached_snapshot_or_page` … | 139.1 s |
+| `app/models/response_cache.rb:54:26:and-or` | tests-only | — | 2: `CachedResponsesTest#test_all_four_read_actions_reuse_completed_pages`, `CachedResponsesTest#test_gzip_bytes_are_reused_and_identity_negotiation_stays_separate` | 139.8 s |
+| `app/models/response_cache.rb:54:36:plus-minus` | tests-only | — | 1: `ResponseCacheTest#test_byte_budget_evicts_oldest_and_bypasses_oversized_entries_and_keys` | 140.2 s |
+| `app/models/response_cache.rb:54:43:gt-ge` | neither | — | 0 | 140.1 s |
+| `app/models/response_cache.rb:82:62:true-false` | neither | — | 0 | 139.2 s |
+| `app/models/response_cache.rb:84:38:const-inc` | neither | — | 0 | 139.6 s |
+| `app/models/response_cache.rb:91:17:const-inc` | neither | — | 0 | 139.2 s |
+| `app/models/room/messages_count.rb:80:63:const-inc` | tests-only | — | 10: `Room::MessagesCountLifecycleTest#test_ensure!_installs_missing_triggers_and_keeps_accurate_counts`, `Room::MessagesCountLifecycleTest#test_foreign_SQLite_connections_keep_the_counter_in_step` … | 139.2 s |
+| `app/models/room/messages_count.rb:94:61:plus-minus` | tests-only | — | 1: `Room::MessagesCountLifecycleTest#test_foreign_SQLite_connections_keep_the_counter_in_step` | 139.5 s |
+| `app/models/search.rb:16:58:const-inc` | tests-only | — | 1: `Messages::ByBotsControllerTest#test_index_pages_through_older_messages_with_the_Link_header` | 139.4 s |
+| `app/models/sound.rb:35:67:const-inc` | tests-only | — | 1: `WebPush::ConnectionsTest#test_a_connection_the_push_service_closed_while_idle_is_replaced,_and_the_push_sent_once` | 139.5 s |
+| `app/models/sound.rb:38:70:const-inc` | neither | — | 0 | 138.3 s |
+| `app/models/sound.rb:40:69:const-inc` | neither | — | 0 | 140.9 s |
+| `app/models/sound.rb:42:58:const-inc` | neither | — | 0 | 139.2 s |
+| `app/models/sound.rb:42:71:const-inc` | neither | — | 0 | 139.7 s |
+| `app/models/sound.rb:44:67:const-inc` | neither | — | 0 | 141.8 s |
+| `app/models/sound.rb:44:80:const-inc` | neither | — | 0 | 139.4 s |
+| `app/models/sound.rb:45:72:const-inc` | neither | — | 0 | 139.7 s |
+| `app/models/sound.rb:49:77:const-inc` | neither | — | 0 | 139.2 s |
+| `app/models/sound.rb:68:74:const-inc` | neither | — | 0 | 140.7 s |
+| `app/models/sound.rb:80:57:const-inc` | neither | — | 0 | 139.4 s |
+| `app/models/sound.rb:84:57:const-inc` | neither | — | 0 | 138.2 s |
+| `app/models/sound.rb:84:70:const-inc` | neither | — | 0 | 139.1 s |
+| `app/models/user/avatar.rb:6:53:const-inc` | neither | — | 0 | 139.2 s |
+| `app/models/user/avatar.rb:6:58:const-inc` | neither | — | 0 | 139.3 s |
+| `app/models/user/avatar.rb:9:36:true-false` | tests-only | — | 7: `Accounts::BotsControllerTest#test_create_and_update_with_an_avatar_over_the_pixel_limit`, `FirstRunsControllerTest#test_create_with_an_avatar_over_the_pixel_limit_creates_nothing` … | 139.3 s |
+| `app/models/user/role.rb:9:46:or-and` | both | `message.edit.creator_allowed` (replay) | 9: `Accounts::CustomEmojisControllerTest#test_index_lists_every_emoji_by_name,_with_a_remove_button_only_on_the_ones_you_can_remove`, `Accounts::CustomEmojisControllerTest#test_people_remove_their_own_emoji,_and_admins_remove_any` … | 60.8 s |
+| `app/models/webhook.rb:72:29:and-or` | tests-only | — | 4: `WebhookTest#test_delivery_with_a_blank_text_reply_posts_nothing`, `WebhookTest#test_delivery_with_an_empty_attachment_reply_posts_nothing` … | 136.5 s |
+| `app/models/webhook.rb:84:25:and-or` | tests-only | — | 1: `WebhookTest#test_delivery_with_OK_attachment_reply` | 137.9 s |
+| `app/models/webhook.rb:88:53:and-or` | tests-only | — | 12: `User::BotTest#test_deliver_message_by_webhook`, `WebhookTest#test_delivery` … | 132.4 s |
+
+Outcomes: both 11, laws-only 3, neither 67, tests-only 69
+
+| law family | mutants caught |
+|---|---|
+| `no_server_error` | 8 |
+| `cache.transparent` | 1 |
+| `scoped.current_user.type` | 1 |
+| `room.create.restricted` | 1 |
+| `boosts.message.touch` | 1 |
+| `presence.closed` | 1 |
+| `presence.counts_tabs` | 1 |
+| `message.edit.creator_allowed` | 1 |
+
+| test file | mutants caught |
+|---|---|
+| `test/controllers/cached_responses_test.rb` | 19 |
+| `test/controllers/users/profiles_controller_test.rb` | 12 |
+| `test/controllers/rooms_controller_test.rb` | 9 |
+| `test/controllers/users/push_subscriptions_controller_test.rb` | 9 |
+| `test/controllers/messages_caching_test.rb` | 9 |
+| `test/controllers/accounts/custom_emojis_controller_test.rb` | 8 |
+| `test/models/message/playable_video_test.rb` | 8 |
+| `test/controllers/fragment_cache_test.rb` | 7 |
+| `test/models/push/subscription_test.rb` | 7 |
+| `test/controllers/autocompletable/custom_emojis_controller_test.rb` | 6 |
+| `test/controllers/messages_controller_test.rb` | 6 |
+| `test/integration/content_security_policy_test.rb` | 6 |
+| `test/controllers/video_playback_test.rb` | 6 |
+| `test/controllers/unfurl_links_controller_test.rb` | 6 |
+| `test/controllers/messages/by_bots_controller_test.rb` | 6 |
+| `test/models/message/searchable_test.rb` | 6 |
+| `test/controllers/searches_controller_test.rb` | 5 |
+| `test/controllers/messages/boosts_controller_test.rb` | 5 |
+| `test/controllers/users/sidebars_controller_test.rb` | 5 |
+| `test/controllers/users_controller_test.rb` | 5 |
+| `test/helpers/content_filters_test.rb` | 5 |
+| `test/helpers/messages_helper_test.rb` | 5 |
+| `test/models/message/attachment_test.rb` | 5 |
+| `test/controllers/accounts/users_controller_test.rb` | 4 |
+| `test/controllers/autocompletable/users_controller_test.rb` | 4 |
+| `test/controllers/users/email_address_changes_controller_test.rb` | 4 |
+| `test/controllers/accounts_controller_test.rb` | 4 |
+| `test/controllers/fetch_metadata_test.rb` | 4 |
+| `test/controllers/users/email_verifications_controller_test.rb` | 4 |
+| `test/controllers/rooms/opens_controller_test.rb` | 4 |
+| `test/controllers/accounts/bots_controller_test.rb` | 4 |
+| `test/controllers/users/avatars_controller_test.rb` | 4 |
+| `test/controllers/rooms/closeds_controller_test.rb` | 4 |
+| `test/controllers/rooms/refreshes_controller_test.rb` | 4 |
+| `test/controllers/sessions_controller_test.rb` | 4 |
+| `test/controllers/accounts/logos_controller_test.rb` | 4 |
+| `test/controllers/concerns/block_banned_requests_test.rb` | 4 |
+| `test/models/account_test.rb` | 4 |
+| `test/models/import/slack_test.rb` | 4 |
+| `test/models/import/discord_test.rb` | 4 |
+| `test/models/webhook_test.rb` | 4 |
+| `test/models/response_cache_test.rb` | 4 |
+| `test/controllers/accounts/join_codes_controller_test.rb` | 3 |
+| `test/controllers/sessions/transfers_controller_test.rb` | 3 |
+| `test/controllers/accounts/custom_styles_controller_test.rb` | 3 |
+| `test/controllers/rooms/involvements_controller_test.rb` | 3 |
+| `test/controllers/welcome_controller_test.rb` | 3 |
+| `test/controllers/active_storage_authentication_test.rb` | 3 |
+| `test/controllers/rooms/directs_controller_test.rb` | 3 |
+| `test/controllers/users/bans_controller_test.rb` | 3 |
+| `test/controllers/sessions/password_resets_controller_test.rb` | 3 |
+| `test/controllers/accounts/bots/keys_controller_test.rb` | 3 |
+| `test/controllers/accounts/imports_controller_test.rb` | 3 |
+| `test/controllers/accounts/imports/retries_controller_test.rb` | 3 |
+| `test/controllers/first_runs_controller_test.rb` | 3 |
+| `test/models/message/creation_test.rb` | 3 |
+| `test/models/membership_test.rb` | 3 |
+| `test/models/opengraph/fetch_test.rb` | 3 |
+| `test/channels/room_messages_channel_test.rb` | 2 |
+| `test/controllers/messages/boosts/by_bots_controller_test.rb` | 2 |
+| `test/controllers/qr_code_controller_test.rb` | 2 |
+| `test/models/room/push_test.rb` | 2 |
+| `test/models/import/writer_test.rb` | 2 |
+| `test/models/message_test.rb` | 2 |
+| `test/models/custom_emoji_test.rb` | 2 |
+| `test/controllers/active_storage_processed_representations_test.rb` | 2 |
+| `test/models/opengraph/location_test.rb` | 2 |
+| `test/models/opengraph/metadata_test.rb` | 2 |
+| `test/models/user/avatar_test.rb` | 2 |
+| `test/models/record_cache_test.rb` | 2 |
+| `test/models/room/messages_count_lifecycle_test.rb` | 2 |
+| `test/models/account/joinable_test.rb` | 1 |
+| `test/models/import_test.rb` | 1 |
+| `test/models/message/mentionee_test.rb` | 1 |
+| `test/lib/rails_ext/actiontext_opengraph_embeds_test.rb` | 1 |
+| `test/helpers/rich_text_helper_test.rb` | 1 |
+| `test/channels/presence_channel_test.rb` | 1 |
+| `test/models/import/download_test.rb` | 1 |
+| `test/lib/web_push/pool_test.rb` | 1 |
+| `test/models/room/messages_count_test.rb` | 1 |
+| `test/models/room/messages_count_tasks_test.rb` | 1 |
+| `test/lib/web_push/connections_test.rb` | 1 |
+| `test/models/user/role_test.rb` | 1 |
+| `test/models/user/bot_test.rb` | 1 |
+
+## How the results were produced
+
+On rubix2, with a copy of this repo, `.work/rails` (the clone of `b48ff19` with its
+assets precompiled), `.work/gen` and `.work/seed`:
+
+    driver/prun.py --n 12 --out .work/par/clean --examples 3 --spe 50 --seed0 1
+    driver/prun.py --n 12 --out .work/par/replay-base --replay .work/par/clean --seed0 1
+    driver/fidelity.py .work/par/clean .work/par/replay-base
+    mutants/score.py --clean .work/par/clean --baseline .work/par/baseline.json --set hand --law-lanes 2 --test-lanes 2 --test-workers 4
+    mutants/score.py ... --set mech ...
+    mutants/rescore.py hand|mech   # then score.py --only the ids it prints
+    mutants/report.py hand|mech
+
+Scaling: `driver/prun.py --n N --examples 3 --spe 50 --no-sweep --seed0 100`. The
+per-mutant results, merged reports, test logs and phase logs are copied to
+`.work/rubix2/` (not committed). The repros: `driver/repro.py --app <fresh clone>`.
 
 ## Parallel scaling
 
@@ -269,14 +658,21 @@ Mac, N=8 is where a run reliably finished, and a load of 3–5 leaves the workst
 
 ## Cost
 
-* Wall clock: from 18:05 to TBD (this round), of which TBD of machine time on rubix2.
-  The earlier, stalled agent's work isn't counted.
-* CPU: a clean run is about 99 s × load 1.8 ≈ 3 CPU-minutes. A mutant is 40–150 s
-  at 12 instances, about 1–3 CPU-minutes for laws, plus 15–25 s × 4 workers for
-  `bin/rails test`. The whole scoring phase is TBD.
-* Agent tokens: not measured. A rough guess for this round is 1–2 million tokens
-  processed (mostly re-read context) and about 60–80 thousand generated. Treat it as
-  an order of magnitude.
+* **Wall clock.** This round ran from 18:05 to about 03:30, roughly 9.5 hours. About
+  2.5 hours went to Mac runs that the sleep and harness problems made unusable. The
+  final pipeline on rubix2 took 3 h 11 min (00:06–03:17): the clean run 99 s, the
+  baseline replay 98 s, hand-planted scoring 17 min, mechanical scoring 2 h 46 min,
+  rescoring 5 min.
+* **CPU.** A clean run is 99 s at a load of about 1.8, roughly 3 CPU-minutes. During
+  scoring the 1-minute load on rubix2 was 16–18 while the test lanes ran, so at most
+  about 16 cores for roughly 1.3 hours. After that only the law lanes ran (24
+  instances, a load of about 5–6 judging from the scaling runs). That is an upper
+  bound of roughly 30–35 core-hours, mostly Puma and `bin/rails test`. Per mutant:
+  40–150 s of law wall time on 12 instances, plus 15–25 s of `bin/rails test` with 4
+  workers.
+* **Agent tokens.** Not measured. A rough estimate for this round is 1–2 million input
+  tokens (mostly re-read context) and about 80–120 thousand output tokens. Treat it
+  as an order of magnitude.
 
 ## Not covered
 
@@ -302,11 +698,11 @@ Mac, N=8 is where a run reliably finished, and a load of 3–5 leaves the workst
 | `lean/Lawgen/Core.lean` + `Main.lean` (evaluator) | 543 |
 | `lean/Lawgen/Hand.lean` (30 hand-written laws) | 433 |
 | `lean/Lawgen/App.lean` (generated, not committed) | 3,447 |
-| `driver/lawdriver.py` (target-agnostic driver core) | LAWDRIVER |
-| `driver/campfire.py` (Campfire vocabulary) | CAMPFIRE |
-| `driver/run.py`, `prun.py`, `fidelity.py`, `repro.py` | RUNNERS |
-| `adapters/rails.py` | ADAPTER |
-| `mutants/` (hand list, sampler, scorer, report) | MUTANTS |
+| `driver/lawdriver.py` (target-agnostic driver core) | 520 |
+| `driver/campfire.py` (Campfire vocabulary) | 992 |
+| `driver/run.py`, `prun.py`, `fidelity.py`, `repro.py` | 143 + 305 + 50 + 228 |
+| `adapters/rails.py` | 203 |
+| `mutants/` (hand list, sampler, scorer, report) | 291 + 97 + 258 + 81 + 47 |
 | `check.sh` | 52 |
 
 ## What a port needs

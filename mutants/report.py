@@ -28,7 +28,12 @@ def test_files(r):
 
 
 def main(which):
-    rows = json.load(open(os.path.join(WORK, "score", which, "summary.json")))
+    import glob
+    from score import classify
+    rows = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(WORK, "score", which, "*", "result.json")))]
+    flaky0 = set(json.load(open(os.path.join(WORK, "score", "tests-baseline.json")))["flaky"])
+    for r in rows:
+        r["outcome"] = classify(r, flaky0)
     flaky = set(json.load(open(os.path.join(WORK, "score", "tests-baseline.json")))["flaky"])
     for r in rows:
         r["_set"] = which

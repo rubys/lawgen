@@ -93,6 +93,8 @@ def main():
             fport = free_port()
             fresh = adapter.base_url(fport)
             procs.append(adapter.start(fport, log, redis_port, smtp_port, base, cached=False))
+        # so a parallel runner can stop what this run started if this process is killed
+        json.dump([p.pid for p in adapter.procs], open(os.path.join(out, "pids.json"), "w"))
         t1 = time.time()
         ok = wait_up(base, procs, 180) and (fresh is None or wait_up(fresh, procs, 180))
         if not ok:

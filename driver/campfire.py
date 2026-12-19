@@ -263,7 +263,10 @@ class Campfire:
         """Every live route, as the refusal variants. Writes are sent only
         where they must be refused (no session, bot key on a human route,
         cross-site page, non-administrator, foreign/absent ids)."""
-        for key, route in self.routes.items():
+        shard, shards = int(os.environ.get("LAWGEN_SHARD", "0")), int(os.environ.get("LAWGEN_SHARDS", "1"))
+        for n, (key, route) in enumerate(self.routes.items()):
+            if n % shards != shard:
+                continue   # parallel runs split the sweep: each instance takes every N-th route
             verb = route["verb"]
             filters = route["filters"]
             st_ = self.state()
@@ -922,11 +925,22 @@ CF = None
 class Machine(RuleBasedStateMachine):
     @rule(seed=st.integers(0, 2**32 - 1))
     def act(self, seed):
-        # Hypothesis' early draws are minimal (often 0): mix the draw with a
-        # step counter, so equal draws still give different actions
-        CF.counter = getattr(CF, "counter", 0) + 1
-        CF.rnd.seed(seed * 1_000_003 + CF.counter * 7919 + CF.base_seed)
-        CF.act()
+        act_with(seed)
+
+
+SEEDS = []
+
+
+def act_with(seed):
+    # Hypothesis' early draws are minimal (often 0): mix the draw with a
+    # step counter, so equal draws still give different actions
+    SEEDS.append(seed)
+    if os.environ.get("LAWGEN_SEEDS_OUT"):
+        with open(os.environ["LAWGEN_SEEDS_OUT"], "a") as f:
+            f.write(f"{seed}\n")
+    CF.counter = getattr(CF, "counter", 0) + 1
+    CF.rnd.seed(seed * 1_000_003 + CF.counter * 7919 + CF.base_seed)
+    CF.act()
 
 
 def main():
@@ -951,11 +965,21 @@ def main():
     if os.environ.get("LAWGEN_TOUR", "1") == "1":
         CF.tour()
     phases["tour_steps"] = w.step_no - phases["sweep_steps"] - phases["setup_steps"]
-    run_state_machine_as_test(Machine, settings=settings(
-        max_examples=int(os.environ.get("LAWGEN_EXAMPLES", "10")),
-        stateful_step_count=int(os.environ.get("LAWGEN_STEPS_PER_EXAMPLE", "50")),
-        deadline=None, database=None, derandomize=True, suppress_health_check=list(HealthCheck),
-        print_blob=False, report_multiple_bugs=False))
+    if os.environ.get("LAWGEN_SEEDS_OUT") and os.path.exists(os.environ["LAWGEN_SEEDS_OUT"]):
+        os.remove(os.environ["LAWGEN_SEEDS_OUT"])
+    if os.environ.get("LAWGEN_REPLAY"):
+        # replay: the recorded action seeds of an earlier run, in order, without
+        # Hypothesis. Each action still reads the current state to pick its
+        # rows, so on an unchanged app this repeats the earlier run's requests.
+        for line in open(os.environ["LAWGEN_REPLAY"]):
+            if line.strip():
+                act_with(int(line))
+    else:
+        run_state_machine_as_test(Machine, settings=settings(
+            max_examples=int(os.environ.get("LAWGEN_EXAMPLES", "10")),
+            stateful_step_count=int(os.environ.get("LAWGEN_STEPS_PER_EXAMPLE", "50")),
+            deadline=None, database=None, derandomize=True, suppress_health_check=list(HealthCheck),
+            print_blob=False, report_multiple_bugs=False))
     if os.environ.get("LAWGEN_SWEEP", "1") == "1":
         CF.sweep()
     phases["total_steps"] = w.step_no

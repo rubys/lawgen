@@ -1,8 +1,23 @@
-# lawgen-campfire
+# lawgen
 
-Executable laws for [Campfire](https://github.com/basecamp/once-campfire) (the Rails
-implementation at `b48ff19`), checked against the running app by a driver that
-sends the requests a browser would and reads the SQLite database after every step.
+> **Work in progress.** lawgen is a research prototype. The interfaces change from one
+> round to the next, the setup assumes a Unix machine with the toolchains below, and
+> the bug findings in this README and in [`FINDINGS-PORTS.md`](FINDINGS-PORTS.md) are
+> **preliminary**. Each has a witness: a minimal request sequence, run against an
+> unmodified build and checked against the reference Rails. None has yet been
+> confirmed by the maintainers of the projects concerned.
+
+lawgen derives executable laws from a Rails app's declarations: schema, models,
+associations, routes and filters. It then checks those laws against any running
+implementation of the app. A driver sends the requests a browser would and reads the
+SQLite database after every step. The laws are Lean predicates over that state.
+
+The worked example is [Campfire](https://github.com/basecamp/once-campfire). The
+example covers the Rails implementation at `b48ff19`, the
+[Rust port](https://github.com/basecamp/once-campfire-rust), and
+[Roundhouse](https://github.com/roundhouse-rb/roundhouse)'s Spinel build. An earlier
+round, lawgen v1, ran the Rails blog app on Roundhouse's targets. This repository is
+v2, generalised from that.
 
 * `export/` (45 lines of Rust) prints Roundhouse's ingested IR of the Campfire
   source (declarations: schema, models, associations, routes, filters).
@@ -21,6 +36,63 @@ sends the requests a browser would and reads the SQLite database after every ste
   database file.
 * `mutants/` has the hand-planted mutants (`mutants.py`), the mechanical sampler
   (`mech.py`), the replay-based scorer (`score.py`) and the tables (`report.py`).
+
+## Setup
+
+lawgen needs these tools:
+
+* Python 3.12+ and [uv](https://docs.astral.sh/uv/). `check.sh` creates
+  `.work/venv` with `hypothesis requests websocket-client`.
+* Lean 4 via [elan](https://github.com/leanprover/elan). The version is pinned in
+  `lean-toolchain`.
+* Rust via rustup, for `export/`.
+* A clone of [Roundhouse](https://github.com/roundhouse-rb/roundhouse). Set
+  `ROUNDHOUSE=/path/to/roundhouse`. `check.sh` copies its `HEAD` into
+  `.work/rh-src` (with `git archive`) and builds `export/` against that copy. Only
+  Roundhouse's *ingest* is used: it reads the app and does not compile it.
+* Whatever the target app needs to run. For Campfire on Rails, that is Ruby, Bundler,
+  Redis and SQLite.
+
+`.work/` holds every build, clone, seed and result. It is gitignored.
+
+## Pointing lawgen at a new app
+
+The pipeline has five parts:
+
+1. **declarations:** `export/` prints the app's declarations;
+2. **generated laws:** `gen/lawgen.py` generates laws from them;
+3. **hand-written laws:** for rules that live in code and comments, not in
+   declarations;
+4. **a driver:** exercises the app;
+5. **the evaluator:** `lawcheck` judges the recorded steps.
+
+Here is what is generic and what was written for Campfire:
+
+| part | generic | written for Campfire |
+|---|---|---|
+| `export/`, `gen/lawgen.py` | yes, for any Rails app Roundhouse can ingest | a few law families target Rails conventions Campfire uses (`protect_from_forgery using: :header_only`, `Current.user` scoping) |
+| `lean/Lawgen/Core.lean`, `lawcheck` | yes | — |
+| `lean/Lawgen/Hand.lean` | — | all 30 laws |
+| `driver/lawdriver.py`, `run.py`, `prun.py` | yes: state reader, SMTP sink, concurrent steps, parallel runner | — |
+| `driver/campfire.py` | — | sign-up and sign-in, the route sweep's parameters, the tour, the random-phase actions |
+| `adapters/*.py` | the shape: start, stop, reset the DB, base URL | each adapter |
+
+To point lawgen at a new app:
+
+1. Run `export/` and `gen/lawgen.py` on the app. Read the generated law list, and
+   expect some families not to apply.
+2. Write `adapters/<app>.py` by copying `adapters/rails.py`.
+3. Write `driver/<app>.py`, using `campfire.py` as the template. Most of the work is
+   here: how users sign up and sign in, valid parameters for each route, and which
+   actions the random phase may take.
+4. Write a handful of hand-written laws for the rules that matter most and that
+   declarations don't express.
+5. Run with a small budget. Triage every violation as a real bug, a law that claims
+   too much, or a driver problem before trusting the counts. Then run a seeded mutant
+   or two to confirm the laws can fail.
+
+The SQLite state reader assumes one database file. Another database needs a
+different reader.
 
 ## Law counts by family
 

@@ -135,8 +135,22 @@ emit needed two harness patches to compile; the originals are kept beside the tr
    ("seed contradicted"). I made that branch build a `UsersUserParams` the way the
    other type reads `email_address`.
 
-Compiles of both current emits with Spinel `c6894d0f09` were still running when this
-section was written.
+Results with current Roundhouse:
+
+* `b48ff19`: with Spinel `c6894d0f09`, still 9 refusals, almost all in the Slack and
+  Discord import feature (`establish_connection`, `no_touching`, `helpers`,
+  `render`, `from_attachable`). Not built.
+* `c8f74a0`: builds with Spinel `c6894d0f09`. The law run fails the same causes, S1
+  to S9: 20 laws fail on Spinel and hold on Rails. The one exception is the logo,
+  because that run directory included `app/assets/images`. Nothing above is fixed in
+  `299e9f9`.
+
+**Roundhouse CI's own combination.** Full validation has failed
+`campfire-spinel-build` since 2026-12-19 06:22 UTC. With Spinel `23438354df` it hits
+the same `net/http.rb:1247` refusal. The last run that built the binary (run
+50436776129) used Roundhouse `06b68fa92` and Spinel `793f9ca740`. Its advisory
+`campfire-spinel-compare` failed with `GET /rooms/1: got 500, want 200`, which is
+consistent with S1.
 
 ## Harness changes made for these runs
 

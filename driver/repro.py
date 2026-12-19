@@ -126,7 +126,7 @@ def s_direct_involvement(base, db):
     ada.req("PUT", f"/rooms/{rid}/involvement", {"involvement": "mentions"})
     print("    membership:", q(db, "select user_id, involvement from memberships where room_id = ?", rid))
     ada.req("GET", "/users/me/profile")
-    ada.req("GET", "/users/me/profile")
+    ada.req("GET", f"/rooms/{rid}/involvement")
 
 
 def s_unban_misses_open_rooms(base, db):
@@ -153,6 +153,7 @@ def s_search_without_rooms(base, db):
     print("    Bo's memberships:", q(db, "select room_id from memberships m join users u on u.id = m.user_id where u.email_address = 'bo@example.com'"))
     bo.req("GET", "/searches")
     bo.req("GET", "/searches?q=hello")
+    bo.req("GET", "/rooms")
     bo.req("GET", "/")
 
 

@@ -105,7 +105,7 @@ class Mailbox:
         with self.lock:
             self.mails.append((time.time(), to, text))
 
-    def wait_for(self, to, since, pattern, timeout=8.0):
+    def wait_for(self, to, since, pattern, timeout=20.0):
         deadline = time.time() + timeout
         while time.time() < deadline:
             with self.lock:

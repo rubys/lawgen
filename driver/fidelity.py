@@ -9,6 +9,8 @@ import json
 import os
 import sys
 
+SECRET = {"join_code", "token", "bot_key"}
+
 
 def seq(path):
     out = []
@@ -18,7 +20,11 @@ def seq(path):
                 r = json.loads(line)
             except Exception:
                 continue
-            out.append(tuple((q["verb"], q["path"], q["actor"], q["tag"]) for q in r["reqs"]) or (r["kind"],))
+            # the route and the parameters, less the run's own secrets (join
+            # code, reset token, bot key), which differ between any two runs
+            out.append(tuple((q["route"], q["actor"], q["tag"],
+                              tuple(sorted((k, v) for k, v in q["params"] if k not in SECRET)))
+                             for q in r["reqs"]) or (r["kind"],))
     return out
 
 

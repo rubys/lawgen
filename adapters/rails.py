@@ -21,6 +21,25 @@ import time
 RUBY_BIN = os.environ.get("CAMPFIRE_RUBY_BIN", os.path.expanduser("~/.local/share/mise/installs/ruby/4.0.9/bin"))
 
 
+# Written into the app copy by prepare() (never into ~/git/once-campfire); acts
+# only when the adapter starts the server (LAWGEN_HARNESS=1), so Campfire's own
+# test suite is unaffected.
+HARNESS_FILES = {
+    "config/initializers/zz_lawgen_harness_cache.rb": """\
+# Written by lawgen's Rails adapter; not part of Campfire.
+# config/environments/production.rb says `config.cache_store = :redis_cache_store`
+# with no URL, which the Redis client resolves to localhost:6379 whatever REDIS_URL
+# says (Resque and Action Cable do read REDIS_URL). Rate-limit counters live in
+# Rails.cache, so without this every run on a machine, parallel or not, would share
+# them through that one Redis. Here the cache goes to the run's own redis-server.
+if ENV["LAWGEN_HARNESS"] == "1" && ENV["REDIS_URL"].present?
+  Rails.cache = ActiveSupport::Cache::RedisCacheStore.new(url: ENV["REDIS_URL"])
+  ActiveSupport.on_load(:action_controller) { self.cache_store = Rails.cache }
+end
+""",
+}
+
+
 class Target:
     name = "rails"
     # same environment for every instance, as in the verification repo's reference.env
@@ -50,6 +69,10 @@ class Target:
 
     # ---- one-time preparation (dependencies, assets, the shared seed)
     def prepare(self, log, seed):
+        for rel, text in HARNESS_FILES.items():
+            path = os.path.join(self.app, rel)
+            if not os.path.exists(path) or open(path).read() != text:
+                open(path, "w").write(text)
         e = self.env()
         def sh(cmd):
             with open(log, "a") as f:
@@ -101,7 +124,7 @@ class Target:
         response reuse off (CAMPFIRE_RESPONSE_CACHE_MB=0, the switch the
         app documents), which also turns RecordCache off."""
         e = self.env()
-        e.update({"PORT": str(port), "PIDFILE": f"tmp/pids/lawgen-{port}.pid",
+        e.update({"LAWGEN_HARNESS": "1", "PORT": str(port), "PIDFILE": f"tmp/pids/lawgen-{port}.pid",
                   "REDIS_URL": f"redis://127.0.0.1:{redis_port}",
                   "SMTP_ADDRESS": "127.0.0.1", "SMTP_PORT": str(smtp_port), "BASE_URL": base_url})
         if not cached:

@@ -167,9 +167,20 @@ def s_push_garbage_keys(base, db):
     ada.req("POST", f"/users/me/push_subscriptions/{sid}/test_notifications")
 
 
+def s_reset_rate_limited(base, db):
+    """A password reset request: is a mail enqueued, or is the request refused by a rate limit?"""
+    ada = Browser(base, "203.0.113.1")
+    ada.req("POST", "/first_run", {"user[name]": "Ada Admin", "user[email_address]": "ada@example.com", "user[password]": PW})
+    for ip, addr in [("198.51.100.7", "ada@example.com"), ("198.51.100.8", "nobody@example.com"),
+                     ("198.51.100.9", "ada@example.com"), ("198.51.100.10", "ada@example.com")]:
+        anon = Browser(base, ip)
+        anon.req("POST", "/session/password_resets", {"email_address": addr})
+        time.sleep(1)
+
+
 SCENARIOS = {f.__name__[2:]: f for f in [s_destroy_subclass, s_direct_show, s_unban_deactivated, s_ban_deactivated,
                                         s_closed_grants_deactivated, s_direct_involvement, s_unban_misses_open_rooms,
-                                        s_search_without_rooms, s_push_garbage_keys]}
+                                        s_search_without_rooms, s_push_garbage_keys, s_reset_rate_limited]}
 
 
 def main():
@@ -205,6 +216,11 @@ def main():
         errs = [l for l in open(log, errors="replace") if re.search(r"\] (NoMethodError|ActionView::Template::Error) ", l)]
         for e in errs:
             print("    server:", e.strip()[:200])
+        for l in open(log, errors="replace"):
+            if True:
+                m = re.search(r"(Filter chain halted as #<Proc:\S+ \S+?rate_limiting\.rb:\d+|Filter chain halted.*|Enqueued ActionMailer::MailDeliveryJob)", l)
+                if m and name == "reset_rate_limited":
+                    print("    server:", l[l.find("]")+2:].strip()[:60], "|", m.group(1)[-60:])
         open(log, "w").close()
 
 

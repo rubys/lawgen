@@ -148,16 +148,23 @@ def merge(reports):
     return {"steps": steps, "unreadable": unreadable, "laws": out}
 
 
+def avail_gb():
+    if os.path.exists("/proc/meminfo"):
+        for l in open("/proc/meminfo"):
+            if l.startswith("MemAvailable:"):
+                return int(l.split()[1]) / 2**20
+    vm = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+    pg = {l.split(":")[0]: int(l.split(":")[1].strip(" .")) for l in vm.splitlines()[1:]
+          if ":" in l and l.split(":")[1].strip(" .").isdigit()}
+    return (pg.get("Pages free", 0) + pg.get("Pages inactive", 0) + pg.get("Pages speculative", 0)) * 16384 / 2**30
+
+
 def sample_load(stop, samples):
     while not stop.is_set():
         try:
-            la = os.getloadavg()[0]
-            vm = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
-            pg = {l.split(":")[0]: int(l.split(":")[1].strip(" .")) for l in vm.splitlines()[1:] if ":" in l and l.split(":")[1].strip(" .").isdigit()}
-            free_gb = (pg.get("Pages free", 0) + pg.get("Pages inactive", 0) + pg.get("Pages speculative", 0)) * 16384 / 2**30
-            rails = subprocess.run("ps -axo rss,command | grep -E 'puma|rails server' | grep -v grep | awk '{s+=$1} END {print s}'",
+            rails = subprocess.run("ps -eo rss,args | grep -E 'puma|rails server' | grep -v grep | awk '{s+=$1} END {print s}'",
                                    shell=True, capture_output=True, text=True).stdout.strip()
-            samples.append({"t": time.time(), "load1": la, "avail_gb": round(free_gb, 1),
+            samples.append({"t": time.time(), "load1": os.getloadavg()[0], "avail_gb": round(avail_gb(), 1),
                             "rails_rss_gb": round(int(rails or 0) / 2**20, 2)})
         except Exception:
             pass

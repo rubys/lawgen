@@ -108,11 +108,11 @@ def run_tests(slot, patch, log, workers, timeout=900):
 
 # ---------------------------------------------------------------- laws
 
-def run_laws(m, clean, n, base_set, out, fresh_examples, fresh_spe):
+def run_laws(m, clean, n, base_set, out, fresh_examples, fresh_spe, slots=None):
     res = {}
     t = time.time()
     try:
-        s = prun.run_instances(n, os.path.join(out, "replay"), replay=clean, stop_beyond=base_set, patch=m["patch"],
+        s = prun.run_instances(n, os.path.join(out, "replay"), replay=clean, stop_beyond=base_set, patch=m["patch"], slots=slots,
                                seed0=1, timeout=1200, quiet=True)
     except ValueError as e:
         return {"error": str(e)}
@@ -122,7 +122,7 @@ def run_laws(m, clean, n, base_set, out, fresh_examples, fresh_spe):
     new = set(s["new_violations"]) if s["stopped_by"] != "timeout" else set(s["violated"]) - base_set
     if not new and not boot_fail and fresh_examples:
         s2 = prun.run_instances(n, os.path.join(out, "fresh"), seed0=9000, examples=fresh_examples, spe=fresh_spe,
-                                sweep=False, tour=False, stop_beyond=base_set, patch=m["patch"], timeout=900, quiet=True)
+                                sweep=False, tour=False, stop_beyond=base_set, patch=m["patch"], slots=slots, timeout=900, quiet=True)
         res["fresh"] = {k: s2[k] for k in ("stopped_by", "new_violations", "steps", "wall_s", "exit_codes")}
         new = set(s2["new_violations"]) if s2["stopped_by"] != "timeout" else set(s2["violated"]) - base_set
     res["new_violations"] = sorted(new)
@@ -160,6 +160,7 @@ def main():
     ap.add_argument("--test-workers", type=int, default=6)
     ap.add_argument("--fresh-examples", type=int, default=1)
     ap.add_argument("--fresh-spe", type=int, default=40)
+    ap.add_argument("--law-lanes", type=int, default=1, help="mutants whose laws run at once, each on its own N slots")
     a = ap.parse_args()
     clean = os.path.abspath(a.clean)
     n = json.load(open(os.path.join(clean, "summary.json")))["n"]
@@ -217,13 +218,25 @@ def main():
         tex = concurrent.futures.ThreadPoolExecutor(a.test_lanes, initializer=init_lane)
         tfuts = [tex.submit(test_job, (i, m)) for i, m in enumerate(ms)]
     if not a.no_laws:
-        for m in ms:
-            if done(m, "laws"):
-                continue
-            r = run_laws(m, clean, n, base, path_of(m), a.fresh_examples, a.fresh_spe)
-            save(m, "laws", r)
-            print(f"[laws] {m['id']}: new {r.get('new_violations')} replay={r.get('replay', {}).get('stopped_by')} "
-                  f"fresh={'fresh' in r} boot_failed={r.get('boot_failed')} {r.get('laws_s')} s", flush=True)
+        todo = [m for m in ms if not done(m, "laws")]
+        qlock = threading.Lock()
+
+        def law_lane(k):
+            slots = list(range(k * n, k * n + n))
+            while True:
+                with qlock:
+                    if not todo:
+                        return
+                    m = todo.pop(0)
+                r = run_laws(m, clean, n, base, path_of(m), a.fresh_examples, a.fresh_spe, slots=slots)
+                save(m, "laws", r)
+                print(f"[laws] {m['id']}: new {r.get('new_violations')} replay={r.get('replay', {}).get('stopped_by')} "
+                      f"fresh={'fresh' in r} boot_failed={r.get('boot_failed')} {r.get('laws_s')} s", flush=True)
+        ths = [threading.Thread(target=law_lane, args=(k,)) for k in range(a.law_lanes)]
+        for t in ths:
+            t.start()
+        for t in ths:
+            t.join()
     if tex:
         for f in tfuts:
             f.result()

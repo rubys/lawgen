@@ -331,9 +331,19 @@ class World:
         return f"2001:db8::{self.anon_n:x}"
 
     def send(self, c):
+        """One request; a request with no actor gets a fresh cookie-less
+        session, closed afterwards (left open, their sockets ran a long run
+        out of file descriptors)."""
+        if c.actor:
+            return self._send(c, c.actor.http)
+        with requests.Session() as sess:
+            r = self._send(c, sess)
+            r.content   # read the body before the connection closes
+            return r
+
+    def _send(self, c, sess):
         base = self.fresh_base if c.server == "fresh" else self.base
         url = base + c.path()
-        sess = c.actor.http if c.actor else requests.Session()
         headers = {"User-Agent": UA, "Accept": c.accept}
         ip = c.ip or (c.actor.ip if c.actor else self.anon_ip())
         c.ip = ip

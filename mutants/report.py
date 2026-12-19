@@ -39,7 +39,7 @@ def main(which):
     for r in rows:
         laws = r.get("laws", {})
         nv = laws.get("new_violations") or []
-        tf = [x for x in r.get("tests", {}).get("failed", []) if x not in flaky]
+        tf = sorted({x.split(" [")[0] for x in r.get("tests", {}).get("failed", [])} - flaky)
         if r.get("outcome") != "not-viable":
             for f in sorted({family(x) for x in nv}):
                 fam[f] += 1
@@ -52,7 +52,7 @@ def main(which):
         elif laws.get("fresh", {}).get("stopped_by"):
             how = " (fresh search)"
         rid = r["id"] if which == "hand" else f"`{r['id']}`"
-        tests_txt = str(len(tf)) + (": " + ", ".join(tf[:2]) + (" …" if len(tf) > 2 else "") if tf else "")
+        tests_txt = str(len(tf)) + (": " + ", ".join(f"`{x}`" for x in tf[:2]) + (" …" if len(tf) > 2 else "") if tf else "")
         if r.get("tests", {}).get("rc") == "timeout":
             tests_txt = "timeout"
         out.append(f"| {rid} | {r.get('outcome')} | {lawtxt or '—'}{how} | {tests_txt} | {laws.get('laws_s', '')} s |")

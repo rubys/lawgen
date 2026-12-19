@@ -83,8 +83,8 @@ def tenv(workers):
 def parse_tests(txt):
     m = re.findall(r"(\d+) runs, (\d+) assertions, (\d+) failures, (\d+) errors", txt)
     counts = [int(x) for x in m[-1]] if m else None
-    failed = sorted(set(re.findall(r"^([\w:]+Test#test_[^\[\n]+?) \[", txt, re.M)) |
-                    set(re.findall(r"^([\w:]+Test#test_[^\n]+?):\n", txt, re.M)))
+    failed = sorted({x.split(" [")[0] for x in set(re.findall(r"^([\w:]+Test#test_[^\[\n]+?) \[", txt, re.M)) |
+                     set(re.findall(r"^([\w:]+Test#test_[^\n]+?):\n", txt, re.M))})
     files = sorted(set(re.findall(r"^bin/rails test (test/\S+?\.rb):\d+", txt, re.M)))
     return counts, failed, files
 

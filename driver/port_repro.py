@@ -134,7 +134,125 @@ def s_closed_room_vs_deactivate(base, db, trials):
     return bool(rows)
 
 
-SCENARIOS = {f.__name__[2:]: f for f in [s_login_vs_deactivate, s_closed_room_vs_deactivate]}
+def _directs_with(db, uids):
+    want = sorted(uids)
+    rows = q(db, "select r.id, group_concat(m.user_id) from rooms r join memberships m on m.room_id = r.id "
+                 "where r.type = 'Rooms::Direct' group by r.id")
+    return [rid for rid, ms in rows if sorted(int(x) for x in ms.split(",")) == want]
+
+
+def s_direct_twice(base, db, trials):
+    """a member opens a direct room with the administrator twice, one request after the other"""
+    ada, members = setup(base, db, 1)
+    b, uid, _ = members[0]
+    for _ in range(2):
+        b.req("GET", "/rooms/directs/new")
+        b.req("POST", "/rooms/directs", {"user_ids[]": "1"})
+    rooms = _directs_with(db, [1, uid])
+    print(f"    direct rooms for members {{1, {uid}}}: {rooms}")
+    return len(rooms) > 1
+
+
+def s_direct_race(base, db, trials):
+    """a member opens a direct room with the administrator from two tabs at the same moment"""
+    ada, members = setup(base, db, trials)
+    dup = 0
+    for b, uid, _ in members:
+        b.req("GET", "/rooms/directs/new")
+        concurrently(lambda: b.req("POST", "/rooms/directs", {"user_ids[]": "1"}),
+                     lambda: b.req("POST", "/rooms/directs", {"user_ids[]": "1"}))
+        n = len(_directs_with(db, [1, uid]))
+        dup += n > 1
+        print(f"    user {uid}: direct rooms with the administrator: {n}")
+    print(f"    duplicated: {dup}/{len(members)}")
+    return dup > 0
+
+
+def s_direct_view(base, db, trials):
+    """a member opens a direct room with the administrator, posts in it, and views it"""
+    ada, members = setup(base, db, 1)
+    b, uid, _ = members[0]
+    b.req("GET", "/rooms/directs/new")
+    r = b.req("POST", "/rooms/directs", {"user_ids[]": "1"})
+    path = r.headers.get("Location", "").replace(base, "")
+    b.req("POST", f"{path}/messages", {"message[body]": "hello"}, token_from=path)
+    statuses = {p: b.req("GET", p).status_code for p in (path, f"/rooms/directs/{path.rsplit('/', 1)[-1]}/edit", "/users/me/profile")}
+    print(f"    GET statuses: {statuses}")
+    return any(s >= 500 for s in statuses.values())
+
+
+def s_message_edit(base, db, trials):
+    """a member posts a message in the open room, then edits, updates and deletes it"""
+    ada, members = setup(base, db, 1)
+    b, uid, _ = members[0]
+    room = q(db, "select id from rooms where type = 'Rooms::Open' order by id limit 1")[0][0]
+    b.req("POST", f"/rooms/{room}/messages", {"message[body]": "first"}, token_from=f"/rooms/{room}")
+    mid = q(db, "select id from messages where creator_id = ? order by id desc limit 1", uid)[0][0]
+    out = {"GET edit": b.req("GET", f"/rooms/{room}/messages/{mid}/edit").status_code,
+           "PATCH": b.req("PATCH", f"/rooms/{room}/messages/{mid}", {"message[body]": "second"}).status_code,
+           "DELETE": b.req("DELETE", f"/rooms/{room}/messages/{mid}").status_code}
+    print(f"    statuses: {out}")
+    return any(s >= 500 for s in out.values())
+
+
+def s_roomless(base, db, trials):
+    """the administrator deletes the only room; a member then opens /rooms and searches"""
+    ada, members = setup(base, db, 1)
+    b, uid, _ = members[0]
+    for (rid,) in q(db, "select id from rooms"):
+        ada.req("DELETE", f"/rooms/{rid}", token_from="/")
+    left = q(db, "select count(*) from memberships where user_id = ?", uid)[0][0]
+    out = {p: b.req("GET", p).status_code for p in ("/rooms", "/searches?q=hello")}
+    print(f"    member's memberships left: {left}; statuses: {out}")
+    return any(s >= 500 for s in out.values())
+
+
+def s_bot_update(base, db, trials):
+    """the administrator creates a bot and renames it"""
+    ada, members = setup(base, db, 0)
+    ada.req("POST", "/account/bots", {"user[name]": "Bot A"}, token_from="/account/bots/new")
+    bid = q(db, "select id from users where role = 2 order by id desc limit 1")[0][0]
+    r = ada.req("PATCH", f"/account/bots/{bid}", {"user[name]": "Bot B"}, token_from=f"/account/bots/{bid}/edit")
+    print(f"    names now: {q(db, 'select name from users where id = ?', bid)}")
+    return r.status_code >= 500
+
+
+SCENARIOS = {f.__name__[2:]: f for f in [s_login_vs_deactivate, s_closed_room_vs_deactivate, s_direct_twice, s_direct_race,
+                                          s_direct_view, s_message_edit, s_roomless, s_bot_update]}
+
+
+def s_direct_three(base, db, trials):
+    """a member opens a direct room with the administrator and another member twice, one request after the other"""
+    ada, members = setup(base, db, 2)
+    (b, uid, _), (_, other, _) = members
+    for _ in range(2):
+        b.req("GET", "/rooms/directs/new")
+        b.req("POST", "/rooms/directs", {"user_ids[]": ["1", str(other)]})
+    rooms = _directs_with(db, [1, uid, other])
+    print(f"    direct rooms for members {{1, {uid}, {other}}}: {rooms}")
+    return len(rooms) > 1
+
+
+SCENARIOS["direct_three"] = s_direct_three
+
+
+def s_direct_three_race(base, db, trials):
+    """a member opens a direct room with the administrator and another member from two tabs at the same moment"""
+    ada, members = setup(base, db, trials + 1)
+    other = members[-1][1]
+    dup = 0
+    for b, uid, _ in members[:-1]:
+        b.req("GET", "/rooms/directs/new")
+        data = {"user_ids[]": [str(other), "1"]}
+        concurrently(lambda: b.req("POST", "/rooms/directs", data), lambda: b.req("POST", "/rooms/directs", data))
+        n = len(_directs_with(db, [1, uid, other]))
+        dup += n > 1
+        print(f"    user {uid}: direct rooms with members {{1, {uid}, {other}}}: {n}")
+    print(f"    duplicated: {dup}/{trials}")
+    return dup > 0
+
+
+SCENARIOS["direct_three_race"] = s_direct_three_race
 
 
 def main():

@@ -80,6 +80,64 @@ between two actors, falls outside it by construction. A 500 on a route the walk 
 (B1–B3 style) would show up as a page difference, but only if Rails at the pinned revision
 gives a different status. Where Rails itself 500s, the oracle agrees with it.
 
+## Spinel: built and run (follow-up, 2026-12-19)
+
+**Build.** The build used the same Roundhouse snapshot (`5c57cc607`, emit of `c8f74a0`)
+with Spinel `c6894d0f09`. That was Spinel master when Roundhouse `5c57cc607` was
+committed (2026-12-18 19:55 UTC), and it contains the `574db3d778` fix. The
+`@pending_removals` pin I had removed was restored, so the emitted tree is unmodified.
+`spin build` took 35 min and produced a 65 MB binary.
+
+**Spinel master (`8ccb0c6a1c`, 2026-12-19) is not usable for Campfire.** It refuses
+its own `packages/net/net/http.rb:1247` ("unsupported proc referencing an uncaptured
+outer variable `__pf_blk`"). It does this with both the old and the current Roundhouse
+emits.
+
+**Run.** 12 instances, same settings as the reference. 4,312 steps in 4 min 39 s. The
+reference Rails `c8f74a0` had 135 violated, 26 not tested and 625 held. Spinel had 154
+violated, 32 not tested and 600 held. 21 laws fail on Spinel and hold on Rails;
+`compare.py` lists them. They group into these root causes:
+
+| # | cause | laws | witness (Spinel / Rails `c8f74a0`) | class | user-reachable |
+|---|---|---|---|---|---|
+| S1 | `Array#to_sentence` is missing from the runtime. Every direct-room page, its edit page and the profile page return 500; message rendering logs the error. | `no_server_error` on GET `/rooms/:id`, `/rooms/:room_id/@:message_id`, `/rooms/directs/:id/edit` and others | `direct_view`: 500 on all three / 200 | real, **high**: direct rooms cannot be opened | yes, any direct room |
+| S2 | Concurrent creation of the same direct room with 3+ members makes duplicate rooms. Rails finds the existing room; Spinel creates two. | `direct.unique`, `direct.unique.race` | `direct_three_race`: 10/10 / 0/10. Sequential, and 2-person races: not reproduced on either. | real, low–medium: duplicate conversations | yes, double-submit |
+| S3 | `User#update_bot!` is missing. Renaming a bot returns 500 and does nothing. | `no_server_error PATCH /account/bots/:id` | `bot_update`: 500 / 302 | real, low (admin only) | yes |
+| S4 | `has_secure_token` generates base62 tokens; Rails uses base58, which excludes `0 O I l`. | `inv.sessions.token.secure_token` | every session in the run | real, cosmetic (entropy is fine) | no |
+| S5 | The binary reads `./app/assets/images/logos/app-icon.png` at run time, but the deployment list in `docs/guide/spinel.md` (binary, `static/`, `public/`, `db/`, `config/`, `storage/`) omits `app/assets`. | `no_server_error GET /account/logo` | the default logo returns 500 when deployed per the guide | packaging/docs, low | yes |
+| S6 | `AbstractController::DoubleRenderError` on message update and delete through the bot routes and method-override POSTs. | `no_server_error` on PATCH/PUT/DELETE `/rooms/:room_id/(bot\|:bot_key)/messages/:id` and `/rooms/:room_id/messages/:id` | seen in the run only; the plain-browser `message_edit` witness does not trigger it | likely real, not witnessed | probably (bots) |
+| S7 | Presence counts: tabs are not counted, and a closed connection is not cleared. | `presence.counts_tabs` (71/74), `presence.closed` (14/74) | run only | likely real, not witnessed | yes (cable) |
+| S8 | `BCrypt::Errors::InvalidHash` on POST `/session` (2 of 115). | `no_server_error POST /session` | run only | not triaged | ? |
+| S9 | Deactivation racing closed-room creation (as R2). | `deactivated.leaves_shared_rooms` (2/56) | run only | likely the R2 pattern | timing |
+
+Not a Spinel finding: `no_server_error GET /rooms` and GET `/searches` with no rooms
+appear in the diff, but the `roomless` witness gives 500 on Rails `c8f74a0` too. This is
+B3. The reference run simply never reached the roomless state.
+
+Also seen: every instance logs `SQLite WAL checkpoint failed: LocalJumpError: no block
+given (yield)`, and `/assets/application.css` returns 404.
+
+**Would the compare oracle see them?** S1 would, if its walk opens a direct room. S3
+and S5 would only if the walk covers bot editing or the default logo. S2, S7 and S9
+need concurrent actors, so they fall outside a single-session walk.
+
+**Current Roundhouse (`299e9f9`, remote HEAD, 199 commits past `5c57cc607`).** Emitted
+CI-style (plain tarball, `--allow-unsupported`), it emits both `c8f74a0` and the fork
+`b48ff19`. Emitting from a tree with an installed bundle makes Roundhouse ingest the gem
+sources (resque, redis, kredis) and refuse; that is what failed earlier. The `b48ff19`
+emit needed two harness patches to compile; the originals are kept beside the tree:
+
+1. `app/models/background_jobs.rb` keeps `require "resque/pool"` even though Roundhouse
+   replaced the resque constants with `raise`. The code is dead, so I commented out the
+   line.
+2. `app/controllers/users_controller.rb#user_params` returns `UserParams` in its `else`
+   branch, contradicting its own `UsersUserParams` signature. Spinel refuses this
+   ("seed contradicted"). I made that branch build a `UsersUserParams` the way the
+   other type reads `email_address`.
+
+Compiles of both current emits with Spinel `c6894d0f09` were still running when this
+section was written.
+
 ## Harness changes made for these runs
 
 * `driver/prun.py`: `--target`, `--pristine`, `--slots`, `--seed` (defaults unchanged).
@@ -106,5 +164,10 @@ gives a different status. Where Rails itself 500s, the oracle agrees with it.
 On the Rust port, a short run gave two findings. One is a real port-specific bug of
 low severity (R2). The other, after triage, is an upstream Rails race the port
 inherited (R1). Upstream has fixed R1 since, and lawgen also caught it on Rails
-`c8f74a0`. Nothing else differed from the reference. The Spinel target produced no
-data because it did not build with the Spinel available.
+`c8f74a0`. Nothing else differed from the reference.
+
+On Spinel, the first short run gave 21 law findings, which group into 9 root causes.
+Four are witnessed against an unmodified binary and do not occur on Rails: S1, the
+missing `to_sentence` that makes direct rooms unopenable; S2, duplicate direct rooms;
+S3, bot rename; and S5, the packaging gap. S4 is a cosmetic token-format difference.
+The rest are seen in the run but not yet witnessed.

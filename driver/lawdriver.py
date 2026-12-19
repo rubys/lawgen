@@ -57,6 +57,26 @@ class StateReader:
         self.mapping = mapping
         self.lock = threading.Lock()
         self.con = None
+        self.sql = None
+
+    def adapt(self, con):
+        """Each table's query, fitted to the schema actually present. A target
+        whose schema predates the one the mapping was generated from (upstream
+        Campfire lacks some of the fork's tables and columns) reads a missing
+        table as empty and a missing column as NULL."""
+        sql = {}
+        have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+        for t, spec in self.mapping["tables"].items():
+            if t not in have:
+                sql[t] = None
+                continue
+            present = {r[1] for r in con.execute(f'PRAGMA table_info("{t}")')} | {"rowid"}
+            if all(c in present for c in spec["columns"]):
+                sql[t] = spec["sql"]
+                continue
+            cols = ", ".join(f'"{c}"' if c in present else f'NULL AS "{c}"' for c in spec["columns"])
+            sql[t] = f'SELECT {cols} FROM "{t}" ORDER BY ' + spec["sql"].rsplit(" ORDER BY ", 1)[1]
+        return sql
 
     def connect(self):
         con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=10, isolation_level=None, check_same_thread=False)
@@ -77,9 +97,12 @@ class StateReader:
                     con.execute("BEGIN")
                     try:
                         out = {}
+                        if self.sql is None:
+                            self.sql = self.adapt(con)
                         for t, spec in self.mapping["tables"].items():
                             cols = spec["columns"]
-                            out[t] = [{c: cell(v) for c, v in zip(cols, row)} for row in con.execute(spec["sql"])]
+                            q = self.sql[t]
+                            out[t] = [] if q is None else [{c: cell(v) for c, v in zip(cols, row)} for row in con.execute(q)]
                     finally:
                         con.execute("COMMIT")
                     return out

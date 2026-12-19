@@ -50,14 +50,20 @@ EXCLUDED = {
 }
 
 
+SLOTS = os.path.join(WORK, "slots")
+TARGET = "rails"
+SEED = None   # run.py's default (.work/seed/campfire.sqlite3)
+
+
 def slot_app(k):
-    return os.path.join(WORK, "slots", str(k), "app")
+    return os.path.join(SLOTS, str(k), "app")
 
 
-def prepare_slot(k, patch=None, src=PRISTINE):
+def prepare_slot(k, patch=None, src=None):
     """Refresh slot k from the pristine copy, then apply patch:
     [{"file": rel, "old": text, "new": text}] (old must occur exactly once)
     or [{"file": rel, "content": text}]."""
+    src = src or PRISTINE
     app = slot_app(k)
     os.makedirs(app, exist_ok=True)
     subprocess.run(["rsync", "-a", "--delete", "--exclude", "/storage", "--exclude", "/tmp", "--exclude", "/log",
@@ -199,7 +205,10 @@ def run_instances(n, out, *, seed0=1, examples=None, spe=None, sweep=True, tour=
             env.pop("LAWGEN_SEEDS_OUT")
             env["LAWGEN_SEEDS_OUT"] = os.path.join(d, "seeds.txt")
         log = open(os.path.join(d, "run.log"), "w")
-        p = subprocess.Popen([PY, os.path.join(HERE, "run.py"), "--target", "rails", "--app", app, "--gen", GEN, "--out", d],
+        cmd = [PY, os.path.join(HERE, "run.py"), "--target", TARGET, "--app", app, "--gen", GEN, "--out", d]
+        if SEED:
+            cmd += ["--seed", SEED]
+        p = subprocess.Popen(cmd,
                              cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         procs.append((i, p, d))
     stop_load, samples = threading.Event(), []
@@ -286,7 +295,19 @@ def main():
     ap.add_argument("--stop-beyond", help="JSON list of law ids (or a summary.json) not to stop on")
     ap.add_argument("--patch", help="JSON patch list applied to every slot")
     ap.add_argument("--timeout", type=int, default=3600)
+    ap.add_argument("--target", default="rails", help="adapter module under adapters/")
+    ap.add_argument("--pristine", help="the app copy slots are refreshed from (default .work/rails)")
+    ap.add_argument("--slots", help="directory of the per-instance app copies (default .work/slots)")
+    ap.add_argument("--seed", help="seed database (default .work/seed/campfire.sqlite3)")
     a = ap.parse_args()
+    global PRISTINE, SLOTS, TARGET, SEED
+    TARGET = a.target
+    if a.pristine:
+        PRISTINE = os.path.abspath(a.pristine)
+    if a.slots:
+        SLOTS = os.path.abspath(a.slots)
+    if a.seed:
+        SEED = os.path.abspath(a.seed)
     stop = None
     if a.stop_beyond:
         j = json.load(open(a.stop_beyond))

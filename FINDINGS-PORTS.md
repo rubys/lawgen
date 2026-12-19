@@ -1,0 +1,110 @@
+# The Campfire laws against two other implementations
+
+A quick run, 2026-12-19, of the existing 786 laws (unchanged) against the Rust port and
+Roundhouse's Spinel build, each compared with a run against the Rails revision it was
+built from. Same budget as the Rails reference in README.md: 12 instances,
+`--examples 3 --spe 50 --seed0 1`, the sweep split across instances, on rubix2.
+
+A **finding** is a law that holds on the reference Rails and is violated on the target
+(`driver/compare.py REF TARGET`).
+
+## Summary
+
+| target | built / ran | target revision | reference Rails | violated | not tested | held | findings | port bugs after triage |
+|---|---|---|---|---|---|---|---|---|
+| Rust port | yes / yes | once-campfire-rust `6dae2fd` | upstream `90b3300` (the port's `reference/` submodule, also verification `bin/seed`) | 137 (ref 139) | 26 | 623 | 2 | 1 (low) |
+| Spinel (Roundhouse) | **no** | — | upstream `c8f74a0` (Roundhouse CI's `CAMPFIRE_SHA`), run, 135 / 26 / 625 | — | — | — | — | — |
+
+The violated counts are high on both sides because the laws were generated from
+`b48ff19`, which is 540 commits past `90b3300`. Those commits added custom emoji,
+imports, email verification and password resets, and changed bot handling. So the
+`deny_bots`, `auth.required`, `csrf` and `admin.only` laws on those routes fail on the
+older references as well. None of these counts as a finding, because a finding has to
+hold on the reference. Rust and its reference violated the same 135 laws.
+
+## Rust port: triaged findings
+
+| # | law(s) | root cause | class | severity | UI-reachable | Rails `90b3300` with the same witness | covered by port tests / shared gates? |
+|---|---|---|---|---|---|---|---|
+| R1 | `deactivated.clean` (fail 1454/2418: the leaked session persists, so every later step fails) | Sign-in checks the password, then inserts the session in a separate write with no recheck. A deactivation that commits in between leaves a working session for a deactivated user. | **real bug, inherited**: Rails `90b3300` has the same race. Upstream fixed it in Rails `017e5fe` (2026-12-10, `Session#user_can_still_sign_in`), after the port's snapshot (`6dae2fd`, 2026-10-09). | privacy/authorization: the deactivated user stays signed in (`GET /` renders their signed-in page) and keeps their direct rooms | yes, on timing: an admin deactivates while the user signs in | **same behaviour**: 9/10 and 2/10 in two runs of 10 trials. Rails `b48ff19`: 0/10 and 0/20 (fixed). Also violated in the lawgen run on Rails `c8f74a0`. | no: no race test for sign-in vs deactivation in the port, and nothing about deactivation in `once-campfire-verification` |
+| R2 | `deactivated.leaves_shared_rooms` (fail 2/51) | The member's `POST /rooms/closeds` is authenticated on a reader, then queues behind the deactivation on the single writer. It then grants the now-deactivated creator a membership, because grantees are `existing_user_ids` with no active filter (the same as Rails B4, `User.where(id:)`) and the actor is not re-checked. | **real bug, port-specific in practice**: the root cause is shared with B4, but the port widens the window | data integrity (low): a deactivated user is a member of a closed room, and listed in it. They cannot sign in unless R1 also hits. | yes, on timing: an admin deactivates while the user creates a room | **not reproduced**: 0/90 (runs of 10, 30, 10 and 40 trials; in the 40-trial run, 20 rooms were created and none leaked). Rust: 13/60 (2/10, 1/10, then 10/40, with 28 of 40 rooms created). | no |
+
+Witnesses: `driver/port_repro.py` (scenarios `login_vs_deactivate` and
+`closed_room_vs_deactivate`). Each one signs up an admin and N members through
+`/first_run` and the join link. For each member it then fires the two requests
+together, behind a thread barrier, and reads SQLite afterwards. The Rust build is the
+unmodified `cargo build --release -p campfire` binary. The Rails copy is an unmodified
+`git archive 90b3300`, plus the Rails adapter's harness-only cache initializer, which
+only matters under `LAWGEN_HARNESS=1`. The witness sends real CSRF tokens, so the
+header-only patch below is not involved. Transcripts are on rubix2 in
+`~/lawgen-campfire/.work/ports/repro-*.txt`.
+
+In the other direction, the Rust port holds laws that its reference violates:
+`no_server_error GET /rooms/directs/:id` (B2, a documented difference: it redirects),
+`no_server_error GET /searches` (B3) and `no_server_error GET /users/:user_id/profile`
+(B5). It reproduces B1 (500 on `DELETE /rooms/opens/:id` and `/rooms/closeds/:id`) and
+B4 exactly as Rails does.
+
+Nothing on rich text, media or push surfaced. The driver never exercises those
+beyond plain message bodies and fake push keys.
+
+## Spinel: why it did not build
+
+1. `roundhouse --target spinel` from a `git archive` of `~/git/roundhouse` HEAD
+   (`5c57cc607`) **refuses `b48ff19`** in strict mode (18 unsupported, 49 type
+   errors). It **emits `c8f74a0`** cleanly, which is the revision Roundhouse's CI pins.
+   So the reference became Rails `c8f74a0`, which was run.
+2. `spin build` with rubix2's Spinel (`~/git/spinel`, `36ab47d8af`, 2026-12-17) failed in
+   the compiler. First came `--rbs seed contradicted: ActionText__Fragment
+   @pending_removals`. Spinel master fixed that on 2026-12-18 (`574db3d778`, "A row of
+   boxed values is no evidence against an Array[Array[Integer]] seed"). I dropped that
+   one pin from the emitted tree's `runtime/action_text.rbs` and rebuilt. The second
+   build then failed with `internal error: a presence test reads the version cell
+   $__spinel_ver_6212, which no reader kept`. Master has version-cell fixes from
+   2026-12-17/18 in that area.
+3. A source-matched fallback, Roundhouse `38852b7e9` (2026-12-16, rubix2's checkout),
+   does not emit `c8f74a0` strictly (11 unsupported, 64 type errors).
+4. The published archive `https://roundhouse-rb.dev/campfire/docker.tgz` returns 404.
+5. I cloned Spinel master into `.work/ports/spinel-master` but did not build it: the
+   permission system denied building it.
+
+What's needed: a Spinel at or after master of 2026-12-18 (or approval to build the
+clone). Then `spin build` in `.work/ports/spinel-c8f74a0`, copy `build/bin/blog` to
+`campfire` in a run directory with `static/ public/ db/ config/ storage/`, and run
+`prun.py --target spinel --seed .work/seed-c8f74a0/campfire.sqlite3` against
+`.work/ports/par/rails-c8f74a0`. `adapters/spinel.py` is written but **untested**.
+
+On the compare oracle, from reading only: it compares pages and cable frames
+for scripted single-session walks against live Rails. A finding like R1 or R2, a race
+between two actors, falls outside it by construction. A 500 on a route the walk visits
+(B1–B3 style) would show up as a page difference, but only if Rails at the pinned revision
+gives a different status. Where Rails itself 500s, the oracle agrees with it.
+
+## Harness changes made for these runs
+
+* `driver/prun.py`: `--target`, `--pristine`, `--slots`, `--seed` (defaults unchanged).
+* `driver/lawdriver.py`: the state reader fits each table query to the schema present.
+  A missing table reads as empty and a missing column as NULL, because the upstream
+  revisions lack the `b48ff19` tables (custom emoji, imports and others). On `b48ff19`
+  every query is unchanged.
+* `adapters/rust.py`: drives the port's app listener (`TARGET_PORT`), with the front
+  server on a throwaway port. Storage goes in the slot, and there is no Redis, so
+  settle falls back on DB reads. Second instance: `CAMPFIRE_RESPONSE_CACHE_MB=0`.
+* `adapters/rails_upstream.py`: for upstream revisions that run jobs in `resque-pool`
+  (Procfile) rather than in Puma. It starts a one-worker pool on the run's Redis.
+  Without it, every write waited out the 30 s job settle. Revisions before header-only
+  CSRF (such as `90b3300`) also get a harness-only initializer that backports Rails'
+  `verified_via_header_only?` in place of the token check. The driver sends
+  Sec-Fetch-Site and never scrapes tokens, and the port itself uses Sec-Fetch-Site (its
+  README). This touches only the reference used for the law runs, not the witnesses.
+* `driver/compare.py`, `driver/port_repro.py`: new.
+* Seeds: `bin/rails db:prepare` of each reference revision (`.work/seed-90b3300`,
+  `.work/seed-c8f74a0`). The Rust port runs on Rails' schema as is.
+
+## Bottom line
+
+On the Rust port, a short run gave two findings. One is a real port-specific bug of
+low severity (R2). The other, after triage, is an upstream Rails race the port
+inherited (R1). Upstream has fixed R1 since, and lawgen also caught it on Rails
+`c8f74a0`. Nothing else differed from the reference. The Spinel target produced no
+data because it did not build with the Spinel available.
